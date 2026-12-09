@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/nav_sources"
+        android:icon="@drawable/ic_btn_speak_now"
+        android:title="@string/nav_sources"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/nav_player"
+        android:icon="@drawable/ic_media_play"
+        android:title="@string/nav_player"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/nav_schedule"
+        android:icon="@drawable/ic_menu_recent_history"
+        android:title="@string/nav_schedule"
+        app:showAsAction="never" />
+
+</menu>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小米主题色 -->
+    <color name="mi_orange">#FF6900</color>
+    <color name="mi_orange_dark">#E65C00</color>
+    <color name="mi_orange_light">#FF8533</color>
+
+    <!-- 基础主题 -->
+    <color name="background">#FAFAFA</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="text_primary">#212121</color>
+    <color name="text_secondary">#757575</color>
+    <color name="divider">#E0E0E0</color>
+    <color name="white">#FFFFFF</color>
+    <color name="error">#D32F2F</color>
+
+    <!-- 连接状态 -->
+    <color name="status_connectable">#4CAF50</color>
+    <color name="status_unconnectable">#F44336</color>
+    <color name="status_untested">#9E9E9E</color>
+
+</resources>

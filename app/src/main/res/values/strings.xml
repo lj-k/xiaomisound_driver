@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 应用信息 -->
+    <string name="app_name">小爱收音机</string>
+
+    <!-- 通知渠道 -->
+    <string name="channel_playback_name">播放通知</string>
+    <string name="channel_playback_desc">收音机正在播放</string>
+    <string name="channel_schedule_name">定时播放</string>
+    <string name="channel_schedule_desc">定时任务通知</string>
+
+    <!-- 导航 / Fragment 标题 -->
+    <string name="nav_sources">电台源</string>
+    <string name="nav_player">播放</string>
+    <string name="nav_schedule">定时</string>
+
+    <string name="fragment_sources_title">电台源</string>
+    <string name="fragment_player_title">播放</string>
+    <string name="fragment_schedule_title">定时任务</string>
+
+    <!-- 搜索 / chips -->
+    <string name="search_hint">搜索电台</string>
+    <string name="chip_all">全部</string>
+
+    <!-- 播放状态 -->
+    <string name="state_playing">正在播放</string>
+    <string name="state_paused">已暂停</string>
+    <string name="state_stopped">已停止</string>
+    <string name="state_buffering">缓冲中…</string>
+    <string name="state_connecting">连接中…</string>
+    <string name="state_error">出错</string>
+
+    <!-- 播放器 -->
+    <string name="player_no_source">未选择电台</string>
+    <string name="player_mode_local">本机播放</string>
+    <string name="player_mode_speaker">音箱播放</string>
+    <string name="player_select_source">选择电台源</string>
+    <string name="player_select_device">选择输出设备</string>
+    <string name="player_scan_speakers">扫描音箱</string>
+    <string name="player_scanning">扫描中…</string>
+
+    <!-- 定时 -->
+    <string name="schedule_empty">暂无定时任务，点击右上角添加</string>
+    <string name="schedule_daily">每日</string>
+    <string name="schedule_once">一次</string>
+    <string name="schedule_weekdays">工作日</string>
+    <string name="schedule_weekends">周末</string>
+    <string name="schedule_custom">自定义</string>
+
+    <!-- 对话框 - 电台源 -->
+    <string name="dialog_add_source_title">添加电台源</string>
+    <string name="dialog_edit_source_title">编辑电台源</string>
+    <string name="label_name">电台名称</string>
+    <string name="label_stream_url">流媒体 URL</string>
+    <string name="label_description">描述（可选）</string>
+    <string name="label_category">分类（可选）</string>
+    <string name="label_language">语言（可选）</string>
+
+    <!-- 对话框 - 定时任务 -->
+    <string name="dialog_add_schedule_title">添加定时任务</string>
+    <string name="dialog_edit_schedule_title">编辑定时任务</string>
+    <string name="label_start_time">开始时间</string>
+    <string name="label_stop_time">停止时间</string>
+    <string name="label_source">电台源</string>
+    <string name="label_device">输出设备</string>
+    <string name="label_repeat">重复模式</string>
+    <string name="dialog_delete_schedule_msg">确定删除该定时任务吗？</string>
+
+    <!-- 菜单 -->
+    <string name="menu_play">立即播放</string>
+    <string name="menu_edit">编辑</string>
+    <string name="menu_delete">删除</string>
+    <string name="menu_check_connection">检测连接</string>
+    <string name="menu_fetch_popular">热门电台</string>
+    <string name="menu_fetch_chinese">中国电台</string>
+    <string name="menu_check_all">批量检测连接</string>
+    <string name="menu_add">添加</string>
+
+    <!-- 通用 -->
+    <string name="common_ok">确定</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_delete">删除</string>
+    <string name="common_save">保存</string>
+
+    <!-- Toast -->
+    <string name="toast_fetching">正在拉取电台源…</string>
+    <string name="toast_invalid_input">请填写必要项</string>
+    <string name="toast_no_sources">请先添加电台源</string>
+    <string name="toast_no_devices">未发现小米音箱</string>
+
+</resources>
