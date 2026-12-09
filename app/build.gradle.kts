@@ -22,6 +22,9 @@ android {
         versionCode = 1
         versionName = "0.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // 只打包中文+英文资源（Material/AppCompat 默认带 100+ 语言）
+        resourceConfigurations += listOf("zh", "zh-rCN", "en")
     }
 
     signingConfigs {
@@ -35,8 +38,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // ===== 关键优化：开启 R8 压缩 + 资源裁剪 =====
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -52,6 +57,7 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+        freeCompilerArgs += listOf("-Xno-param-assertions", "-Xno-call-assertions", "-Xno-receiver-assertions")
     }
 
     buildFeatures {
@@ -61,6 +67,11 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // OkHttp 自带 41KB publicsuffixes.gz，运行时不用
+            excludes += "/okhttp3/internal/publicsuffix/**"
+            // Kotlin 调试残留
+            excludes += "/DebugProbesKt.bin"
+            excludes += "/kotlin-tooling-metadata.json"
         }
     }
 }
@@ -82,7 +93,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.10.1")
     implementation("androidx.media3:media3-exoplayer:1.2.1")
-    implementation("androidx.work:work-runtime-ktx:2.9.0")
+    // 移除 work-runtime-ktx —— 我们用 AlarmManager.setAlarmClock 做定时调度，
+    // WorkManager 引入 lifecycle-process / startup-runtime / sqlite-framework 等一大批无用依赖
     implementation("com.google.android.material:material:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
