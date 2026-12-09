@@ -26,7 +26,7 @@ class ScheduleReceiver : BroadcastReceiver() {
         val taskId = intent.getLongExtra(ScheduleScheduler.EXTRA_TASK_ID, -1)
         if (taskId <= 0) return
 
-        val app = RadioApplication.getInstance()
+        val app = RadioApplication.getInstance(context)
         val pendingResult = goAsync()
 
         scope.launch {

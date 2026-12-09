@@ -2,7 +2,7 @@
 <resources>
 
     <!-- 应用信息 -->
-    <string name="app_name">小爱收音机</string>
+    <string name="app_name">小爱音箱驱动器</string>
 
     <!-- 通知渠道 -->
     <string name="channel_playback_name">播放通知</string>

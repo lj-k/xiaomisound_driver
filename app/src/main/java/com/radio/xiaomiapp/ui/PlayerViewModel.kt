@@ -30,7 +30,7 @@ enum class PlaybackState { PLAYING, PAUSED, STOPPED, BUFFERING, CONNECTING, ERRO
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val speakerRepo = RadioApplication.getInstance().speakerDeviceRepository
+    private val speakerRepo = RadioApplication.getInstance(app).speakerDeviceRepository
 
     // ========================== 播放状态 ==========================
 

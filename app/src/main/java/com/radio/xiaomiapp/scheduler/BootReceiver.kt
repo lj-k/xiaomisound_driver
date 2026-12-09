@@ -21,7 +21,7 @@ class BootReceiver : BroadcastReceiver() {
             intent.action != "android.intent.action.LOCKED_BOOT_COMPLETED") return
 
         val pending = goAsync()
-        val app = RadioApplication.getInstance()
+        val app = RadioApplication.getInstance(context)
         scope.launch {
             runCatching { app.scheduleScheduler.rescheduleAll(app) }
             pending.finish()

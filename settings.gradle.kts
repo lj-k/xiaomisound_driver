@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "XiaomiRadio"
+rootProject.name = "XiaoSoundDriver"
 include(":app")

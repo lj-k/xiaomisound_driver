@@ -13,12 +13,12 @@ val signingProperties = Properties().also { p ->
 
 android {
     namespace = "com.radio.xiaomiapp"
-    compileSdk = 36
+    compileSdk = 36       // Android 16 / HyperOS 3
 
     defaultConfig {
         applicationId = "com.radio.xiaomiapp"
-        minSdk = 36      // 仅支持 Android 16+ / 澎湃OS 3+
-        targetSdk = 36   // 针对 Android 16 / HyperOS 3 优化
+        minSdk = 36       // 仅支持 Android 16+ / HyperOS 3+
+        targetSdk = 36    // 针对 Android 16 / HyperOS 3 行为变更优化
         versionCode = 1
         versionName = "0.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -38,7 +38,6 @@ android {
 
     buildTypes {
         release {
-            // ===== 关键优化：开启 R8 压缩 + 资源裁剪 =====
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
@@ -67,43 +66,67 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            // OkHttp 自带 41KB publicsuffixes.gz，运行时不用
             excludes += "/okhttp3/internal/publicsuffix/**"
-            // Kotlin 调试残留
             excludes += "/DebugProbesKt.bin"
             excludes += "/kotlin-tooling-metadata.json"
         }
     }
 }
 
+// 版本集中声明，方便 HyperOS 3 / Android 16 后续升级
+val media3_version = "1.11.1"
+val lifecycle_version = "2.8.7"
+val coroutines_version = "1.8.1"
+val room_version = "2.7.1"      // Room 2.7+ 自带 KSP 2.0 兼容
+val material_version = "1.12.0"
+val core_ktx_version = "1.15.0"
+
+configurations.configureEach {
+    // Room 等传递依赖会偷拉更新的 kotlin-stdlib，强制统一为 Kotlin 2.0.21 匹配的版本
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.21")
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.21")
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib-common:2.0.21")
+}
+
 dependencies {
-    implementation("androidx.core:core-ktx:1.12.0")
-    implementation("androidx.appcompat:appcompat:1.6.1")
-    implementation("androidx.constraintlayout:constraintlayout:2.1.4")
-    implementation("androidx.fragment:fragment-ktx:1.6.2")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.7.0")
-    implementation("androidx.lifecycle:lifecycle-livedata-ktx:2.7.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // ===== AndroidX 核心 =====
+    implementation("androidx.core:core-ktx:$core_ktx_version")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.2.1")
+    implementation("androidx.fragment:fragment-ktx:1.8.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycle_version")
+    implementation("androidx.lifecycle:lifecycle-livedata-ktx:$lifecycle_version")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:$lifecycle_version")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.cardview:cardview:1.0.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.google.code.gson:gson:2.10.1")
-    implementation("androidx.media3:media3-exoplayer:1.2.1")
-    // 移除 work-runtime-ktx —— 我们用 AlarmManager.setAlarmClock 做定时调度，
-    // WorkManager 引入 lifecycle-process / startup-runtime / sqlite-framework 等一大批无用依赖
-    implementation("com.google.android.material:material:1.11.0")
 
+    // ===== Material / Media3 =====
+    implementation("com.google.android.material:material:$material_version")
+    implementation("androidx.media3:media3-exoplayer:$media3_version")
+    implementation("androidx.media3:media3-session:$media3_version")
+    implementation("androidx.media3:media3-ui:$media3_version")
+
+    // ===== 协程 =====
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutines_version")
+
+    // ===== Room 数据库 =====
+    implementation("androidx.room:room-runtime:$room_version")
+    implementation("androidx.room:room-ktx:$room_version")
+    ksp("androidx.room:room-compiler:$room_version")
+
+    // ===== 网络 =====
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.11.0")
+
+    // ===== 测试 =====
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutines_version")
     testImplementation("androidx.arch.core:core-testing:2.2.0")
-    testImplementation("io.mockk:mockk:1.13.8")
+    testImplementation("io.mockk:mockk:1.13.13")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
-    androidTestImplementation("androidx.test:rules:1.5.0")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("androidx.test:rules:1.6.1")
 }

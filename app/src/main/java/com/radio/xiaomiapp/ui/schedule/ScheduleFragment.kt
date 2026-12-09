@@ -123,7 +123,7 @@ class ScheduleFragment : Fragment(R.layout.fragment_schedule) {
 
         // Source Spinner：异步填充
         viewLifecycleOwner.lifecycleScope.launch {
-            val app = com.radio.xiaomiapp.RadioApplication.getInstance()
+            val app = com.radio.xiaomiapp.RadioApplication.getInstance(requireContext())
             app.radioSourceRepository.getAllSources().collectLatestOnce { sources ->
                 if (sources.isNotEmpty()) {
                     dlg.spinnerSource.adapter = ArrayAdapter(
@@ -139,7 +139,7 @@ class ScheduleFragment : Fragment(R.layout.fragment_schedule) {
 
         // Device Spinner
         viewLifecycleOwner.lifecycleScope.launch {
-            val app = com.radio.xiaomiapp.RadioApplication.getInstance()
+            val app = com.radio.xiaomiapp.RadioApplication.getInstance(requireContext())
             app.speakerDeviceRepository.getAllDevices().collectLatestOnce { devices ->
                 val labels = listOf(getString(R.string.player_mode_local)) +
                         devices.map { "${it.name} (${it.ipAddress})" }
@@ -161,7 +161,7 @@ class ScheduleFragment : Fragment(R.layout.fragment_schedule) {
                 }
                 // 获取 source 需从仓库
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val app = com.radio.xiaomiapp.RadioApplication.getInstance()
+                    val app = com.radio.xiaomiapp.RadioApplication.getInstance(requireContext())
                     val sources = app.radioSourceRepository.getAllSourcesSync()
                     val srcIdx = dlg.spinnerSource.selectedItemPosition
                     val sourceId = if (sources.isNotEmpty() && srcIdx in sources.indices) sources[srcIdx].id else 0L

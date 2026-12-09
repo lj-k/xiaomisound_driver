@@ -16,8 +16,8 @@ import kotlinx.coroutines.launch
  */
 class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val repo = RadioApplication.getInstance().scheduleTaskRepository
-    private val scheduler: ScheduleScheduler = RadioApplication.getInstance().scheduleScheduler
+    private val repo = RadioApplication.getInstance(app).scheduleTaskRepository
+    private val scheduler: ScheduleScheduler = RadioApplication.getInstance(app).scheduleScheduler
 
     val allTasks: StateFlow<List<ScheduleTask>> = repo.getAllTasks()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

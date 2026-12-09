@@ -119,7 +119,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
 
     private fun showSourcePicker() {
         // 简单实现：弹出对话框列出所有电台源
-        val app = com.radio.xiaomiapp.RadioApplication.getInstance()
+        val app = com.radio.xiaomiapp.RadioApplication.getInstance(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
             val sources = app.radioSourceRepository.getAllSources()
                 .collect { list ->

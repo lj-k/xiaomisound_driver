@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class SourcesViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val repo = RadioApplication.getInstance().radioSourceRepository
+    private val repo = RadioApplication.getInstance(app).radioSourceRepository
     private val fetcher = RadioSourceFetcher()
 
     private val _query = MutableStateFlow("")

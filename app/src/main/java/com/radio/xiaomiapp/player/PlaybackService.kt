@@ -49,7 +49,7 @@ class PlaybackService : Service() {
                     val speakerId = intent.getLongExtra(EXTRA_SPEAKER_ID, -1)
                     if (speakerId > 0) {
                         scope.launch(Dispatchers.IO) {
-                            val app = RadioApplication.getInstance()
+                            val app = RadioApplication.getInstance(this@PlaybackService)
                             val device = app.speakerDeviceRepository.getById(speakerId)
                             if (device != null) {
                                 player.switchToSpeaker(device)
