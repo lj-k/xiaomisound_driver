@@ -1,0 +1,51 @@
+<resources>
+    <!-- Primary Xiaomi Colors -->
+    <color name="mi_orange">#FF6900</color>
+    <color name="mi_orange_dark">#E65C00</color>
+    <color name="mi_orange_light">#FF8533</color>
+
+    <!-- Material Colors -->
+    <color name="primary">#FF6900</color>
+    <color name="primary_dark">#E65C00</color>
+    <color name="primary_light">#FF8533</color>
+    <color name="primary_variant">#FF4D00</color>
+    <color name="secondary">#1976D2</color>
+    <color name="secondary_variant">#1565C0</color>
+    <color name="tertiary">#388E3C</color>
+
+    <!-- Surface & Background -->
+    <color name="background">#FAFAFA</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_variant">#F5F5F5</color>
+    <color name="card_background">#FFFFFF</color>
+
+    <!-- Text -->
+    <color name="on_primary">#FFFFFF</color>
+    <color name="on_secondary">#FFFFFF</color>
+    <color name="on_background">#212121</color>
+    <color name="on_surface">#212121</color>
+    <color name="on_surface_variant">#757575</color>
+    <color name="text_primary">#212121</color>
+    <color name="text_secondary">#757575</color>
+    <color name="text_hint">#BDBDBD</color>
+
+    <!-- Status Colors -->
+    <color name="status_online">#4CAF50</color>
+    <color name="status_offline">#F44336</color>
+    <color name="status_untested">#9E9E9E</color>
+    <color name="status_connectable">#4CAF50</color>
+    <color name="status_unconnectable">#F44336</color>
+
+    <!-- Common -->
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+    <color name="transparent">#00000000</color>
+    <color name="divider">#E0E0E0</color>
+    <color name="error">#D32F2F</color>
+    <color name="warning">#FF9800</color>
+    <color name="success">#4CAF50</color>
+
+    <!-- Icon -->
+    <color name="icon_default">#757575</color>
+    <color name="icon_enabled">#FF6900</color>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item
+        android:id="@+id/action_fetch_popular"
+        android:icon="@android:drawable/ic_popup_sync"
+        android:title="@string/fetch_popular"
+        android:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/action_check_all"
+        android:icon="@android:drawable/ic_menu_compass"
+        android:title="@string/sources_check_connection"
+        android:showAsAction="ifRoom" />
+
+</menu>
