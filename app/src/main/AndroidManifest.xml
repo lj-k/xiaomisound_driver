@@ -2,31 +2,54 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 网络相关 -->
+    <!-- ===== 网络 / 音频流 ===== -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
-    <!-- 位置 & 发现 -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- ===== 位置 & 局域网设备发现（NsdManager + mDNS _miio._udp） =====
+         HyperOS 3 / Android 16 上 NEARBY_WIFI_DEVICES 用于扫描附近 Wi-Fi 设备，
+         neverForLocation 声明本 App 不用此权限推断用户位置。 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+        tools:ignore="CoarseFineLocation" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
 
-    <!-- 前台服务 & 媒体 -->
+    <!-- ===== 本地网络（Android 13+）—— 发现同网段小爱音箱 ===== -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK_STATE" />
+
+    <!-- ===== 前台服务 & 媒体播放 ===== -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- 定时 & 通知 -->
+    <!-- ===== 定时 & 通知 =====
+         SCHEDULE_EXACT_ALARM 在 HyperOS 3 / Android 14+ 默认被用户手动拒绝，
+         App 需通过 AlarmManager.canScheduleExactAlarms() 检测并引导用户到系统设置手动开启。 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- 查询已安装应用（可选） -->
-    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- ===== 精确闹钟使用声明（Android 13+ / HyperOS 审核要求）=====
+         声明用途：用于定时自动播放收音机。 -->
+    <uses-permission
+        android:name="android.permission.USE_EXACT_ALARM"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- ===== HyperOS 3 后台保活优化权限 =====
+         小米澎湃OS 对后台播放 App 有更严格管控，声明以下权限可降低被杀概率。 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- ===== 包可见性 ===== -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.WIFI_PANEL" />
+        </intent>
+    </queries>
 
     <application
         android:name=".RadioApplication"
@@ -36,12 +59,29 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.XiaomiRadio"
-        tools:targetApi="34">
+        android:enableOnBackInvokedCallback="false"
+        android:usesCleartextTraffic="true"
+        tools:targetApi="36">
+
+        <!-- ===== Android 16 / API 36 适配属性 ===== -->
+
+        <!-- 暂时允许大屏设备保留屏幕方向/尺寸限制，避免 HyperOS 3 平板/折叠屏布局错乱。
+             后续全面自适应后可移除此属性。 -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+            android:value="true" />
+
+        <!-- 可选启用更严格的 Intent 匹配（Android 16 新增）。
+             当前未主动跨 App 发送 intent，先不启用。 -->
+        <!-- android:intentMatchingFlags="enforceIntentFilter" -->
+
+        <!-- ===== Activities ===== -->
 
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|uiMode"
             android:theme="@style/Theme.XiaomiRadio">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -52,6 +92,7 @@
         <activity
             android:name=".ui.player.PlayerActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
             android:theme="@style/Theme.XiaomiRadio" />
 
         <activity
@@ -69,11 +110,15 @@
             android:exported="false"
             android:theme="@style/Theme.XiaomiRadio" />
 
+        <!-- ===== Service ===== -->
+
         <service
             android:name=".player.PlaybackService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- ===== Receivers ===== -->
 
         <receiver
             android:name=".scheduler.ScheduleReceiver"

@@ -13,12 +13,12 @@ val signingProperties = Properties().also { p ->
 
 android {
     namespace = "com.radio.xiaomiapp"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.radio.xiaomiapp"
-        minSdk = 24
-        targetSdk = 34
+        minSdk = 36      // 仅支持 Android 16+ / 澎湃OS 3+
+        targetSdk = 36   // 针对 Android 16 / HyperOS 3 优化
         versionCode = 1
         versionName = "0.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
