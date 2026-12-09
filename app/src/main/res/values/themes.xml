@@ -4,7 +4,6 @@
         <!-- Primary Brand Colors -->
         <item name="colorPrimary">@color/mi_orange</item>
         <item name="colorPrimaryDark">@color/mi_orange_dark</item>
-        <item name="colorPrimaryLight">@color/mi_orange_light</item>
         <item name="colorPrimaryVariant">@color/mi_orange_dark</item>
         <item name="colorOnPrimary">@color/white</item>
 
@@ -15,7 +14,7 @@
 
         <!-- Background & Surface -->
         <item name="android:windowBackground">@color/background</item>
-        <item name="colorBackground">@color/background</item>
+        <item name="android:colorBackground">@color/background</item>
         <item name="colorSurface">@color/surface</item>
         <item name="colorOnBackground">@color/on_background</item>
         <item name="colorOnSurface">@color/on_surface</item>
@@ -46,13 +45,13 @@
     <!-- Button Styles -->
     <style name="Button.XiaomiRadio" parent="Widget.MaterialComponents.Button">
         <item name="backgroundTint">@color/mi_orange</item>
-        <item name="textColor">@color/white</item>
+        <item name="android:textColor">@color/white</item>
     </style>
 
     <style name="Button.XiaomiRadio.Outlined" parent="Widget.MaterialComponents.Button.OutlinedButton">
         <item name="strokeColor">@color/mi_orange</item>
         <item name="strokeWidth">1dp</item>
-        <item name="textColor">@color/mi_orange</item>
+        <item name="android:textColor">@color/mi_orange</item>
     </style>
 
     <!-- Text Styles -->

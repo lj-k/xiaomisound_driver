@@ -176,11 +176,11 @@ class RadioPlayer(private val context: Context) {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         when (playbackState) {
                             Player.STATE_READY -> {
-                                isPlaying = true
+                                this@RadioPlayer.isPlaying = true
                                 notifyPlay()
                             }
                             Player.STATE_ENDED -> {
-                                isPlaying = false
+                                this@RadioPlayer.isPlaying = false
                                 notifyStop()
                             }
                             Player.STATE_BUFFERING -> {
@@ -191,7 +191,7 @@ class RadioPlayer(private val context: Context) {
 
                     override fun onPlayerError(error: PlaybackException) {
                         Log.e(TAG, "Playback error: ${error.message}")
-                        isPlaying = false
+                        this@RadioPlayer.isPlaying = false
                         notifyError(error.message ?: "Unknown error")
                     }
                 })

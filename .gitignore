@@ -1,0 +1,45 @@
+# Build output
+/app/build/
+/build/
+
+# IDE
+.gradle/
+*.iml
+.idea/
+*.ipr
+*.iws
+.DS_Store
+
+# Local config
+/local.properties
+/signing.properties
+/app/release-key.jks
+/app/release-key.properties
+
+# Gradle wrapper jar
+gradle/wrapper/gradle-wrapper.jar
+
+# Android
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# ProGuard
+/proguard/
+
+# IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# External native build
+.externalNativeBuild/
+.cxx/

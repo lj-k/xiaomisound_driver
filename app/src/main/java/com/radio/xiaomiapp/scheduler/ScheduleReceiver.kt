@@ -67,7 +67,7 @@ class ScheduleReceiver : BroadcastReceiver() {
 
             ScheduleScheduler.ACTION_STOP_SCHEDULE -> {
                 val stopIntent = Intent(context, PlaybackService::class.java).apply {
-                    action = PlaybackService.ACTION_STOP
+                    setAction(PlaybackService.ACTION_STOP)
                 }
                 context.startService(stopIntent)
             }

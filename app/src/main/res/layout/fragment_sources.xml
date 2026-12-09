@@ -22,6 +22,7 @@
 
     <!-- 分类标签横向滚动 -->
     <HorizontalScrollView
+        android:id="@+id/scroll_categories"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
@@ -51,7 +52,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/container_categories" />
+        app:layout_constraintTop_toBottomOf="@id/scroll_categories" />
 
     <!-- 空视图 -->
     <LinearLayout

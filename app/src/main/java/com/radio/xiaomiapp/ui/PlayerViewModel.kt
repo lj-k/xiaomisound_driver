@@ -8,10 +8,12 @@ import androidx.lifecycle.viewModelScope
 import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.DeviceDiscoveryManager
+import com.radio.xiaomiapp.discovery.DiscoveredDevice
 import com.radio.xiaomiapp.player.RadioPlayer
 import com.radio.xiaomiapp.data.entity.RadioSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -27,10 +29,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     // 播放状态
     private val player = RadioPlayer(application)
 
+    // Flow暴露给Fragment，Fragment用collect
     val onlineDevices = speakerRepository.getOnlineDevices()
     val defaultDevice = speakerRepository.getDefaultDevice()
 
-    // 播放状态
+    // 播放状态 - LiveData暴露
     private val _playbackState = MutableLiveData(PlaybackState.STOPPED)
     val playbackState: LiveData<PlaybackState> = _playbackState
 
@@ -71,24 +74,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _currentSource.value = source
 
-            val mode = if (speakerDevice != null) {
+            val mode: String
+            val actualSpeaker: SpeakerDevice?
+
+            if (speakerDevice != null) {
+                actualSpeaker = speakerDevice
                 _currentDevice.value = speakerDevice
-                RadioPlayer.MODE_SPEAKER
+                mode = RadioPlayer.MODE_SPEAKER
             } else {
-                // 使用默认设备或本地
-                val default = defaultDevice.value
+                val default = defaultDevice.first()
                 if (default != null) {
+                    actualSpeaker = default
                     _currentDevice.value = default
-                    RadioPlayer.MODE_SPEAKER
+                    mode = RadioPlayer.MODE_SPEAKER
                 } else {
-                    RadioPlayer.MODE_LOCAL
+                    actualSpeaker = null
+                    mode = RadioPlayer.MODE_LOCAL
                 }
             }
             _playbackMode.value = mode
 
-            player.play(source.streamUrl, mode, speakerDevice)
+            player.play(source.streamUrl, mode, actualSpeaker)
 
-            // 更新最后播放时间
             sourceRepository.updateLastPlayed(source.id)
         }
     }

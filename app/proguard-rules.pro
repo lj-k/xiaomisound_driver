@@ -32,14 +32,6 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
-# MiIO (assume it's well-obfuscated)
--keep class com.github.nicklockwood.miio.** { *; }
--dontwarn com.github.nicklockwood.miio.**
-
-# jMDNS
--dontwarn javax.jmdns.**
--keep class javax.jmdns.** { *; }
-
 # Kotlin Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}

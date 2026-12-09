@@ -75,12 +75,12 @@ class DeviceDiscoveryManager(private val context: Context) {
                 close()
             }
 
-            override fun onStartFailed(serviceType: String, errorCode: Int) {
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Log.e(TAG, "Discovery start failed: $errorCode")
                 close()
             }
 
-            override fun onStopFailed(serviceType: String, errorCode: Int) {
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Log.e(TAG, "Discovery stop failed: $errorCode")
             }
         }

@@ -1,8 +1,16 @@
 // app/build.gradle.kts
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
+}
+
+// 读取签名配置
+val signingProperties = Properties().also { props ->
+    val file = rootProject.file("signing.properties")
+    if (file.exists()) file.inputStream().use { props.load(it) }
 }
 
 android {
@@ -22,13 +30,27 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file(signingProperties.getProperty("storeFile", "release-key.jks"))
+            storePassword = signingProperties.getProperty("storePassword", "")
+            keyAlias = signingProperties.getProperty("keyAlias", "xiaomiradio")
+            keyPassword = signingProperties.getProperty("keyPassword", "")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            isMinifyEnabled = false
         }
     }
 
@@ -42,12 +64,7 @@ android {
     }
 
     buildFeatures {
-        compose = true
         viewBinding = true
-    }
-
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.8"
     }
 
     packaging {
@@ -72,7 +89,6 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
 
     // Room Database
     implementation("androidx.room:room-runtime:2.6.1")
@@ -96,17 +112,8 @@ dependencies {
     // WorkManager
     implementation("androidx.work:work-runtime-ktx:2.9.0")
 
-    // mDNS Service Discovery
-    implementation("javax.jmdns:jmdns:3.5.9")
-
-    // MiIO Library
-    implementation("com.github.nicklockwood:MiIO:0.3.0")
-
     // Material Design
     implementation("com.google.android.material:material:1.11.0")
-
-    // Glide
-    implementation("com.github.bumptech.glide:glide:4.16.0")
 
     // Test
     testImplementation("junit:junit:4.13.2")

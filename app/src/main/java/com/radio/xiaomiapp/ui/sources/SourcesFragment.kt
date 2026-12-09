@@ -18,9 +18,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.data.entity.RadioSource
+import com.radio.xiaomiapp.ui.FetchType
+import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.SourcesViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -32,7 +36,7 @@ class SourcesFragment : Fragment() {
     private lateinit var viewModel: SourcesViewModel
     private lateinit var recyclerView: RecyclerView
     private lateinit var adapter: RadioSourceAdapter
-    private lateinit var fab: FloatingActionButton
+    private lateinit var fab: com.google.android.material.floatingactionbutton.FloatingActionButton
     private lateinit var searchEditText: EditText
     private lateinit var emptyView: View
     private lateinit var categoryContainer: LinearLayout
@@ -62,7 +66,6 @@ class SourcesFragment : Fragment() {
         categoryContainer = view.findViewById(R.id.container_categories)
 
         setupRecyclerView()
-        setupSearch()
         setupFab()
         observeData()
     }
@@ -70,7 +73,6 @@ class SourcesFragment : Fragment() {
     private fun setupRecyclerView() {
         adapter = RadioSourceAdapter(
             onItemClick = { source ->
-                // 播放（通知播放器）
                 (activity as? MainActivity)?.playSource(source)
             },
             onItemLongClick = { source ->
@@ -84,25 +86,6 @@ class SourcesFragment : Fragment() {
         recyclerView.adapter = adapter
     }
 
-    private fun setupSearch() {
-        searchEditText.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val query = s?.toString()?.trim().orEmpty()
-                if (query.isEmpty()) {
-                    viewModel.allSources.observe(viewLifecycleOwner) { list ->
-                        adapter.submitList(list)
-                    }
-                } else {
-                    viewModel.searchSources(query).observe(viewLifecycleOwner) { list ->
-                        adapter.submitList(list)
-                    }
-                }
-            }
-        })
-    }
-
     private fun setupFab() {
         fab.setOnClickListener {
             showAddOptions()
@@ -110,14 +93,19 @@ class SourcesFragment : Fragment() {
     }
 
     private fun observeData() {
-        viewModel.allSources.observe(viewLifecycleOwner) { sources ->
-            adapter.submitList(sources)
-            emptyView.visibility = if (sources.isEmpty()) View.VISIBLE else View.GONE
-            recyclerView.visibility = if (sources.isEmpty()) View.GONE else View.VISIBLE
+        // 用 lifecycleScope 收集 Flow
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.allSources.collectLatest { sources ->
+                adapter.submitList(sources)
+                emptyView.visibility = if (sources.isEmpty()) View.VISIBLE else View.GONE
+                recyclerView.visibility = if (sources.isEmpty()) View.GONE else View.VISIBLE
+            }
         }
 
-        viewModel.categories.observe(viewLifecycleOwner) { cats ->
-            updateCategoryChips(cats)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.categories.collectLatest { cats ->
+                updateCategoryChips(cats)
+            }
         }
 
         viewModel.error.observe(viewLifecycleOwner) { error ->
@@ -130,22 +118,16 @@ class SourcesFragment : Fragment() {
                 viewModel.clearError()
             }
         }
-
-        viewModel.checkResults.observe(viewLifecycleOwner) { result ->
-            // 可以显示结果Toast
-        }
     }
 
     private fun updateCategoryChips(categories: List<String>) {
         categoryContainer.removeAllViews()
-        // 添加"全部"标签
         val allChip = TextView(context).apply {
             text = getString(R.string.sources_category_all)
             setBackgroundResource(R.drawable.bg_chip_selected)
             setTextColor(resources.getColor(R.color.white, null))
             setPadding(16, 8, 16, 8)
             textSize = 12f
-            setOnClickListener { /* 显示全部 */ }
         }
         categoryContainer.addView(allChip)
 
@@ -166,8 +148,7 @@ class SourcesFragment : Fragment() {
             getString(R.string.add_source_title),
             getString(R.string.fetch_popular),
             getString(R.string.fetch_chinese),
-            getString(R.string.fetch_shoutcast),
-            getString(R.string.sources_favorites)
+            getString(R.string.fetch_shoutcast)
         )
 
         MaterialAlertDialogBuilder(requireContext())
@@ -175,9 +156,9 @@ class SourcesFragment : Fragment() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showManualAddDialog()
-                    1 -> viewModel.fetchOnlineSources(com.radio.xiaomiapp.ui.FetchType.POPULAR)
-                    2 -> viewModel.fetchOnlineSources(com.radio.xiaomiapp.ui.FetchType.CHINESE)
-                    3 -> viewModel.fetchOnlineSources(com.radio.xiaomiapp.ui.FetchType.SHOUTCAST)
+                    1 -> viewModel.fetchOnlineSources(FetchType.POPULAR)
+                    2 -> viewModel.fetchOnlineSources(FetchType.CHINESE)
+                    3 -> viewModel.fetchOnlineSources(FetchType.SHOUTCAST)
                 }
             }
             .show()
@@ -199,7 +180,7 @@ class SourcesFragment : Fragment() {
                 val name = etName.text.toString().trim().ifEmpty { "未知电台" }
                 if (url.isNotEmpty()) {
                     viewModel.addSource(
-                        com.radio.xiaomiapp.data.entity.RadioSource(
+                        RadioSource(
                             name = name,
                             streamUrl = url,
                             category = etCategory.text.toString().trim().ifEmpty { null },
@@ -213,11 +194,10 @@ class SourcesFragment : Fragment() {
             .show()
     }
 
-    private fun showSourceOptions(source: com.radio.xiaomiapp.data.entity.RadioSource) {
+    private fun showSourceOptions(source: RadioSource) {
         val options = arrayOf(
             "播放",
             getString(R.string.sources_check_connection),
-            getString(R.string.add_source_description_label),
             getString(R.string.common_delete)
         )
 
@@ -226,11 +206,10 @@ class SourcesFragment : Fragment() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> (activity as? MainActivity)?.playSource(source)
-                    1 -> lifecycleScope.launch {
+                    1 -> lifecycleScope.launch(Dispatchers.IO) {
                         viewModel.checkConnections(listOf(source))
                     }
-                    2 -> { /* 编辑 */ }
-                    3 -> {
+                    2 -> {
                         MaterialAlertDialogBuilder(requireContext())
                             .setMessage("删除 ${source.name}？")
                             .setPositiveButton(getString(R.string.common_delete)) { _, _ ->
@@ -252,13 +231,15 @@ class SourcesFragment : Fragment() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
             R.id.action_check_all -> {
-                viewModel.allSources.observe(viewLifecycleOwner) { sources ->
-                    viewModel.checkConnections(sources)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    viewModel.allSources.collectLatest { sources ->
+                        viewModel.checkConnections(sources)
+                    }
                 }
                 true
             }
             R.id.action_fetch_popular -> {
-                viewModel.fetchOnlineSources(com.radio.xiaomiapp.ui.FetchType.POPULAR)
+                viewModel.fetchOnlineSources(FetchType.POPULAR)
                 true
             }
             else -> super.onOptionsItemSelected(item)

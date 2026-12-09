@@ -163,7 +163,8 @@ class MiIOClient(private val device: SpeakerDevice) {
     suspend fun getDeviceInfo(): Map<String, Any?> {
         val result = call("get_prop", listOf("power", "volume", "mute"))
         return try {
-            JSONObject(result ?: "{}").toMap()
+            val json = JSONObject(result ?: "{}")
+            json.keys().asSequence().associateWith { json.opt(it) }
         } catch (e: Exception) {
             emptyMap()
         }

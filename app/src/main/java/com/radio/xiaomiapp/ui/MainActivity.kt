@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.view.MenuItem
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -20,7 +19,7 @@ import com.radio.xiaomiapp.ui.schedule.ScheduleFragment
  * 主Activity - 包含三个底部导航标签页
  * version: 0.0.1
  */
-class MainActivity : AppCompatActivity(), BottomNavigationView.OnItemSelectedListener {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var bottomNav: BottomNavigationView
     private var currentFragment: Fragment? = null
@@ -30,27 +29,23 @@ class MainActivity : AppCompatActivity(), BottomNavigationView.OnItemSelectedLis
         setContentView(R.layout.activity_main)
 
         bottomNav = findViewById(R.id.bottom_navigation)
-        bottomNav.setOnItemSelectedListener(this)
+        bottomNav.setOnItemSelectedListener { menuItem ->
+            val fragment = when (menuItem.itemId) {
+                R.id.nav_sources -> SourcesFragment()
+                R.id.nav_player -> PlayerFragment()
+                R.id.nav_schedule -> ScheduleFragment()
+                else -> return@setOnItemSelectedListener false
+            }
+            loadFragment(fragment)
+            true
+        }
 
-        // 默认选中音频源
         if (savedInstanceState == null) {
             loadFragment(SourcesFragment())
             bottomNav.selectedItemId = R.id.nav_sources
         }
 
-        // 请求必要权限
         requestRequiredPermissions()
-    }
-
-    override fun onItemSelected(item: MenuItem): Boolean {
-        val fragment = when (item.itemId) {
-            R.id.nav_sources -> SourcesFragment()
-            R.id.nav_player -> PlayerFragment()
-            R.id.nav_schedule -> ScheduleFragment()
-            else -> return false
-        }
-        loadFragment(fragment)
-        return true
     }
 
     private fun loadFragment(fragment: Fragment) {
@@ -59,7 +54,6 @@ class MainActivity : AppCompatActivity(), BottomNavigationView.OnItemSelectedLis
             .replace(R.id.fragment_container, fragment)
             .commit()
 
-        // 更新标题
         val titleRes = when (fragment) {
             is SourcesFragment -> R.string.sources_title
             is PlayerFragment -> R.string.player_title
@@ -69,32 +63,23 @@ class MainActivity : AppCompatActivity(), BottomNavigationView.OnItemSelectedLis
         supportActionBar?.title = getString(titleRes)
     }
 
-    /**
-     * 播放指定音频源（从SourcesFragment调用）
-     */
     fun playSource(source: RadioSource) {
-        // 切换到播放器标签
         bottomNav.selectedItemId = R.id.nav_player
-        // PlayerFragment需要知道播放哪个源
-        // 这里通过ViewModel共享状态
     }
 
     private fun requestRequiredPermissions() {
         val permissionsToRequest = mutableListOf<String>()
 
-        // 位置权限 (Android 13及以下扫描WiFi需要)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED) {
             permissionsToRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
 
-        // 附近设备权限 (Android 13+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES)
                 != PackageManager.PERMISSION_GRANTED) {
                 permissionsToRequest.add(Manifest.permission.NEARBY_WIFI_DEVICES)
             }
-            // 通知权限
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
                 permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
