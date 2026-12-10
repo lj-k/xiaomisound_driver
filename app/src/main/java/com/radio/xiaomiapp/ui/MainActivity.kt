@@ -97,7 +97,8 @@ class MainActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            binding.toolbar.updatePadding(top = bars.top)
+            // Insets 加在 AppBarLayout 上，避免压缩 Toolbar 内部标题高度
+            binding.appBar.updatePadding(top = bars.top)
             binding.bottomNavigation.updatePadding(bottom = bars.bottom)
             insets
         }

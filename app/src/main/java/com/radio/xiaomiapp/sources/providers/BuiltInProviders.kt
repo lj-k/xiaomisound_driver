@@ -5,6 +5,8 @@ import com.radio.xiaomiapp.sources.ProviderResult
 import com.radio.xiaomiapp.sources.RadioBrowserApi
 import com.radio.xiaomiapp.sources.StationDraft
 import com.radio.xiaomiapp.sources.StationProvider
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -33,13 +35,13 @@ private fun getText(url: String): String {
     }
 }
 
-/** Radio Browser 官方源 */
+/** Radio Browser 官方源（中文） */
 class RadioBrowserProvider(
-    private val query: RadioBrowserApi.Query = RadioBrowserApi.Query(countryCode = "CN", limit = 300)
+    private val query: RadioBrowserApi.Query = RadioBrowserApi.Query(countryCode = "CN", limit = 500)
 ) : StationProvider {
     override val id = "radio_browser"
-    override val displayName = "Radio Browser"
-    override val description = "全球开源电台数据库，按热度获取"
+    override val displayName = "Radio Browser 中文"
+    override val description = "Radio Browser 中文电台，按热度获取"
 
     override suspend fun fetch(): ProviderResult = runCatching {
         val api = RadioBrowserApi()
@@ -48,6 +50,98 @@ class RadioBrowserProvider(
             message = if (list.isEmpty()) "未获取到电台" else "获取 ${list.size} 个电台")
     }.getOrElse {
         AppLog.e("RadioBrowserProvider", "获取失败", it)
+        ProviderResult(id, displayName, success = false, message = it.message ?: "获取失败")
+    }
+}
+
+/** Radio Browser 全球/多语言/多风格聚合 */
+class RadioBrowserGlobalProvider : StationProvider {
+    override val id = "radio_browser_global"
+    override val displayName = "Radio Browser 全球"
+    override val description = "全球热门 + 多语言 + 新闻/音乐/爵士/古典/摇滚/流行/谈话"
+
+    override suspend fun fetch(): ProviderResult = runCatching {
+        val queries = listOf(
+            RadioBrowserApi.Query(limit = 600),
+            RadioBrowserApi.Query(language = "english", limit = 200),
+            RadioBrowserApi.Query(language = "spanish", limit = 120),
+            RadioBrowserApi.Query(language = "japanese", limit = 80),
+            RadioBrowserApi.Query(language = "korean", limit = 80),
+            RadioBrowserApi.Query(language = "french", limit = 80),
+            RadioBrowserApi.Query(language = "german", limit = 80),
+            RadioBrowserApi.Query(language = "cantonese", limit = 60),
+            RadioBrowserApi.Query(language = "russian", limit = 60),
+            RadioBrowserApi.Query(language = "portuguese", limit = 60),
+            RadioBrowserApi.Query(language = "arabic", limit = 60),
+            RadioBrowserApi.Query(language = "hindi", limit = 60),
+            RadioBrowserApi.Query(tag = "news", limit = 150),
+            RadioBrowserApi.Query(tag = "music", limit = 150)
+        )
+        val api = RadioBrowserApi()
+        val all = mutableListOf<StationDraft>()
+        kotlinx.coroutines.coroutineScope {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(4)
+            queries.forEach { q ->
+                launch {
+                    semaphore.withPermit {
+                        val list = api.search(q)
+                        synchronized(all) { all += list }
+                    }
+                }
+            }
+        }
+        val list = all.distinctBy { it.streamUrl }.take(2000).map { it.copy(provider = id) }
+        ProviderResult(id, displayName, list, success = list.isNotEmpty(),
+            message = if (list.isEmpty()) "未获取到电台" else "获取 ${list.size} 个全球/多语言电台")
+    }.getOrElse {
+        AppLog.e("RadioBrowserGlobalProvider", "获取失败", it)
+        ProviderResult(id, displayName, success = false, message = it.message ?: "获取失败")
+    }
+}
+
+/** Icecast 公开目录（dir.xiph.org yp.xml） */
+class IcecastProvider : StationProvider {
+    override val id = "icecast"
+    override val displayName = "Icecast 目录"
+    override val description = "dir.xiph.org 公开 Icecast 电台目录"
+
+    override suspend fun fetch(): ProviderResult = runCatching {
+        // YP 目录是持续输出的大文件：流式读取，达到上限或超时即停止
+        val client = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url("https://dir.xiph.org/yp.xml")
+            .header("User-Agent", "XiaomiRadio/0.1.1")
+            .build()
+        val list = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            val stream = response.body?.byteStream() ?: return@use emptyList()
+            com.radio.xiaomiapp.sources.DirectoryParsers.parseIcecastStream(stream, id, limit = 300)
+        }
+        ProviderResult(id, displayName, list, success = list.isNotEmpty(),
+            message = if (list.isEmpty()) "目录为空" else "流式获取 ${list.size} 个电台")
+    }.getOrElse {
+        AppLog.e("IcecastProvider", "获取失败", it)
+        ProviderResult(id, displayName, success = false, message = it.message ?: "获取失败")
+    }
+}
+
+/** SomaFM 精选频道 */
+class SomaFmProvider : StationProvider {
+    override val id = "somafm"
+    override val displayName = "SomaFM"
+    override val description = "SomaFM 51 个精选音乐频道（英语）"
+
+    override suspend fun fetch(): ProviderResult = runCatching {
+        val json = getText("https://somafm.com/channels.json")
+        val list = com.radio.xiaomiapp.sources.DirectoryParsers.parseSomaFm(json, id)
+        ProviderResult(id, displayName, list, success = list.isNotEmpty(),
+            message = if (list.isEmpty()) "未解析到频道" else "获取 ${list.size} 个频道")
+    }.getOrElse {
+        AppLog.e("SomaFmProvider", "获取失败", it)
         ProviderResult(id, displayName, success = false, message = it.message ?: "获取失败")
     }
 }

@@ -44,7 +44,7 @@ open class RadioWidgetProvider : AppWidgetProvider() {
             val layout = if (compact) R.layout.widget_radio_small else R.layout.widget_radio
             val views = RemoteViews(context.packageName, layout)
 
-            views.setTextViewText(R.id.widget_name, snapshot.stationName.ifBlank { "小爱收音机" })
+            views.setTextViewText(R.id.widget_name, snapshot.stationName.ifBlank { context.getString(R.string.app_name) })
             views.setTextViewText(
                 R.id.widget_status,
                 buildString {

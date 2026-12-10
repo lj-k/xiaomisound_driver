@@ -41,8 +41,8 @@ class LogsActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            binding.toolbarLogs.updatePadding(top = bars.top)
-            binding.root.updatePadding(bottom = bars.bottom)
+            // Insets 加在根布局，避免压缩 Toolbar 标题
+            binding.root.updatePadding(top = bars.top, bottom = bars.bottom)
             insets
         }
 

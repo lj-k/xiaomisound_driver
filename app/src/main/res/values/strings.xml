@@ -1,8 +1,8 @@
 <resources>
-    <string name="app_name">小爱收音机</string>
+    <string name="app_name">小爱音箱驱动器</string>
 
     <!-- 导航 -->
-    <string name="nav_sources">电台源</string>
+    <string name="nav_sources">音频源</string>
     <string name="nav_player">播放器</string>
     <string name="nav_schedule">定时</string>
 
@@ -20,7 +20,7 @@
     <string name="common_unknown">未知</string>
 
     <!-- 电台源 -->
-    <string name="sources_title">电台源</string>
+    <string name="sources_title">音频源</string>
     <string name="sources_search_hint">搜索电台名称、标签、地区…</string>
     <string name="filter_region">地区</string>
     <string name="filter_language">语言</string>
@@ -28,6 +28,11 @@
     <string name="filter_status">状态</string>
     <string name="filter_provider">来源</string>
     <string name="filter_all">全部</string>
+    <string name="filter_all_region">全部地区</string>
+    <string name="filter_all_language">全部语言</string>
+    <string name="filter_all_genre">全部风格</string>
+    <string name="filter_all_status">全部状态</string>
+    <string name="filter_all_provider">全部来源</string>
     <string name="filter_favorites">收藏</string>
     <string name="filter_clear">清空筛选</string>
     <string name="filter_result_fmt">%1$d 个电台</string>
@@ -35,15 +40,15 @@
     <string name="status_connectable">可连接</string>
     <string name="status_unconnectable">无法连接</string>
     <string name="status_detecting">检测中</string>
-    <string name="sources_empty">还没有电台\n点击右下角添加，或从右上角菜单在线获取</string>
-    <string name="sources_empty_filter">没有符合筛选条件的电台\n试试清空筛选</string>
+    <string name="sources_empty">还没有音频源\n点击右下角添加，或从右上角菜单更新拉取</string>
+    <string name="sources_empty_filter">没有符合筛选条件的音频源\n试试清空筛选</string>
     <string name="sources_checking_fmt">正在检测 %1$d / %2$d…</string>
     <string name="sources_check_done_fmt">检测完成：可连接 %1$d，无法连接 %2$d</string>
 
     <!-- 菜单/操作 -->
     <string name="action_add">添加电台</string>
-    <string name="action_fetch_online">在线获取</string>
-    <string name="action_check_all">批量检测</string>
+    <string name="action_fetch_online">更新拉取音频源</string>
+    <string name="action_check_all">批量连接测试</string>
     <string name="action_site_update">站点更新</string>
     <string name="action_add_schedule">添加为定时任务</string>
     <string name="action_devices">设备管理</string>
@@ -82,7 +87,7 @@
 
     <!-- 播放器 -->
     <string name="player_title">播放器</string>
-    <string name="player_none">还没有选择电台</string>
+    <string name="player_none">还没有选择音频源</string>
     <string name="player_none_hint">去电台源点击任意电台即可播放</string>
     <string name="player_status_idle">未播放</string>
     <string name="player_status_connecting">连接中…</string>
@@ -93,14 +98,14 @@
     <string name="player_play">播放</string>
     <string name="player_pause">暂停</string>
     <string name="player_stop">停止</string>
-    <string name="player_select_station">选择电台</string>
+    <string name="player_select_station">选择音频源</string>
     <string name="player_select_device">输出设备</string>
     <string name="player_add_schedule">加为定时</string>
     <string name="player_volume">音量 %1$d%%</string>
     <string name="player_mode_local">手机本地播放</string>
     <string name="player_mode_speaker">小爱音箱播放</string>
     <string name="player_device_local">手机本地</string>
-    <string name="player_pick_title">选择电台</string>
+    <string name="player_pick_title">选择音频源</string>
     <string name="player_pick_cancel">取消选择</string>
 
     <!-- 设备 -->
@@ -126,7 +131,7 @@
     <string name="schedule_add">添加定时任务</string>
     <string name="schedule_edit">编辑定时任务</string>
     <string name="schedule_name">任务名称</string>
-    <string name="schedule_station">电台</string>
+    <string name="schedule_station">音频源</string>
     <string name="schedule_device">输出设备</string>
     <string name="schedule_start">开始时间</string>
     <string name="schedule_stop">停止时间</string>
@@ -136,10 +141,10 @@
     <string name="schedule_last">最近执行</string>
     <string name="schedule_local">手机本地</string>
     <string name="schedule_delete_confirm">删除定时任务“%1$s”？</string>
-    <string name="schedule_pick_station">选择电台</string>
+    <string name="schedule_pick_station">选择音频源</string>
     <string name="schedule_empty">还没有定时任务\n点击右下角添加，或从播放器“加为定时”创建</string>
     <string name="schedule_exact_alarm_tip">未授予精确闹钟权限，定时可能有延迟。点此授权</string>
-    <string name="schedule_no_station">电台已删除，请重新选择</string>
+    <string name="schedule_no_station">音频源已删除，请重新选择</string>
     <string name="schedule_saved_fmt">已保存，下次触发：%1$s</string>
     <string name="schedule_invalid_time">停止时间无效</string>
     <string name="repeat_once">仅一次</string>
@@ -161,7 +166,7 @@
     <string name="logs_export">导出并分享</string>
     <string name="logs_clear">清空日志</string>
     <string name="logs_empty">暂无日志</string>
-    <string name="logs_export_subject">小爱收音机运行日志</string>
+    <string name="logs_export_subject">小爱音箱驱动器运行日志</string>
     <string name="logs_export_failed">导出失败：%1$s</string>
 
     <!-- 权限 -->

@@ -46,7 +46,7 @@
 
                 <AutoCompleteTextView
                     android:id="@+id/filter_region"
-                    android:layout_width="92dp"
+                    android:layout_width="116dp"
                     android:layout_height="34dp"
                     android:background="@drawable/bg_chip"
                     android:clickable="true"
@@ -55,13 +55,14 @@
                     android:inputType="none"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
+                    android:ellipsize="end"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <AutoCompleteTextView
                     android:id="@+id/filter_language"
-                    android:layout_width="92dp"
+                    android:layout_width="148dp"
                     android:layout_height="34dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_chip"
@@ -71,13 +72,14 @@
                     android:inputType="none"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
+                    android:ellipsize="end"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <AutoCompleteTextView
                     android:id="@+id/filter_genre"
-                    android:layout_width="92dp"
+                    android:layout_width="116dp"
                     android:layout_height="34dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_chip"
@@ -87,13 +89,14 @@
                     android:inputType="none"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
+                    android:ellipsize="end"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <AutoCompleteTextView
                     android:id="@+id/filter_status"
-                    android:layout_width="92dp"
+                    android:layout_width="108dp"
                     android:layout_height="34dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_chip"
@@ -103,13 +106,14 @@
                     android:inputType="none"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
+                    android:ellipsize="end"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <AutoCompleteTextView
                     android:id="@+id/filter_provider"
-                    android:layout_width="92dp"
+                    android:layout_width="124dp"
                     android:layout_height="34dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_chip"
@@ -119,6 +123,7 @@
                     android:inputType="none"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
+                    android:ellipsize="end"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_secondary"
                     android:textSize="12sp" />

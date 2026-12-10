@@ -18,6 +18,10 @@ class SiteConfigStore(context: Context) {
         get() = prefs.getLong("last_sync_at", 0L)
         set(value) = prefs.edit().putLong("last_sync_at", value).apply()
 
+    var lastVersionCode: Int
+        get() = prefs.getInt("last_version_code", 0)
+        set(value) = prefs.edit().putInt("last_version_code", value).apply()
+
     fun isEnabled(providerId: String): Boolean = prefs.getBoolean("enabled_$providerId", true)
 
     fun setEnabled(providerId: String, enabled: Boolean) {

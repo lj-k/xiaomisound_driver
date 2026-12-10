@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.core.util.DisplayLabels
 import com.radio.xiaomiapp.core.util.ImageLoader
 import com.radio.xiaomiapp.data.entity.RadioStation
 
@@ -78,25 +79,15 @@ class StationAdapter(
         private fun buildMeta(station: RadioStation): String {
             val parts = mutableListOf<String>()
             station.country?.takeIf { it.isNotBlank() }?.let { parts += it }
-            station.language?.takeIf { it.isNotBlank() }?.let { parts += it }
-            station.category?.takeIf { it.isNotBlank() }?.let { parts += it }
+            DisplayLabels.stationLanguage(station.language)
+                .takeIf { it.isNotBlank() }?.let { parts += it }
+            station.category?.takeIf { it.isNotBlank() }?.let { parts += DisplayLabels.genre(it) }
             if (parts.isEmpty()) {
                 station.codec?.let { parts += it }
                 if (station.bitrate > 0) parts += "${station.bitrate}kbps"
             }
-            if (parts.isEmpty()) parts += providerName(station.source)
+            if (parts.isEmpty()) parts += DisplayLabels.provider(station.source)
             return parts.joinToString(" · ")
-        }
-
-        private fun providerName(source: String): String = when (source) {
-            "manual" -> "手动"
-            "radio_browser" -> "Radio Browser"
-            "wangroyal" -> "WangRoyal"
-            "pudone" -> "Pudone"
-            "radiobunny" -> "RadioBunny"
-            "fm365" -> "FM365"
-            "aifm" -> "AiFM"
-            else -> source
         }
     }
 

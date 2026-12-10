@@ -23,6 +23,11 @@ class AutoUpdateManager(private val context: Context) {
 
     fun refreshIfDueAsync() {
         val config = SiteConfigStore(context)
+        // 版本升级后强制刷新一次，确保新增的全球/多语言目录入库
+        if (config.lastVersionCode != com.radio.xiaomiapp.BuildConfig.VERSION_CODE) {
+            config.lastVersionCode = com.radio.xiaomiapp.BuildConfig.VERSION_CODE
+            config.lastSyncAt = 0
+        }
         if (!config.isDue()) return
         val app = context.applicationContext as RadioApplication
         scope.launch {
@@ -30,15 +35,29 @@ class AutoUpdateManager(private val context: Context) {
                 AppLog.i(TAG, "开始每日自动更新电台源")
                 var inserted = 0
 
-                // 首屏优先：中文热门；库内为空时再补充站点快照
-                val chinese = RadioBrowserApi().search(
-                    RadioBrowserApi.Query(countryCode = "CN", language = "chinese", limit = 300)
-                )
-                inserted += app.stationRepository.importDrafts(chinese).inserted
+                // 中文 + 全球热门（每次只拉取 Top，多语言/多风格由手动“更新拉取音频源”补充）
+                val api = RadioBrowserApi()
+                inserted += app.stationRepository.importDrafts(
+                    api.search(RadioBrowserApi.Query(countryCode = "CN", language = "chinese", limit = 300))
+                ).inserted
+                inserted += app.stationRepository.importDrafts(
+                    api.search(RadioBrowserApi.Query(limit = 600))
+                ).inserted
 
-                if (app.stationRepository.count() < 200) {
+                // 开源目录：Icecast + SomaFM
+                listOf("icecast", "somafm").forEach { id ->
+                    val provider = app.providerRegistry.find(id) ?: return@forEach
+                    val result = runCatching { provider.fetch() }.getOrNull() ?: return@forEach
+                    val count = app.stationRepository.importDrafts(result.stations).inserted
+                    inserted += count
+                    config.setLastResult(id, "自动更新：${result.message ?: ""}，新增 $count")
+                }
+
+                // 库内较少时补充站点快照
+                if (app.stationRepository.count() < 500) {
                     app.providerRegistry.providers
-                        .filter { it.id != "radio_browser" && config.isEnabled(it.id) }
+                        .filter { it.id in setOf("radiobunny", "fm365", "wangroyal", "pudone") }
+                        .filter { config.isEnabled(it.id) }
                         .forEach { provider ->
                             val result = runCatching { provider.fetch() }.getOrNull() ?: return@forEach
                             val count = app.stationRepository.importDrafts(result.stations).inserted

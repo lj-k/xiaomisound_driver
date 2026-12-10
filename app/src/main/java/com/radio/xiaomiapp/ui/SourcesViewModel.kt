@@ -62,6 +62,9 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _progressText = MutableStateFlow("")
+    val progressText: StateFlow<String> = _progressText.asStateFlow()
+
     private val _checkProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val checkProgress: StateFlow<Pair<Int, Int>?> = _checkProgress.asStateFlow()
 
@@ -156,26 +159,30 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val api = RadioBrowserApi()
                 val query = when (kind) {
-                    FetchKind.CHINESE_HOT -> RadioBrowserApi.Query(countryCode = "CN", limit = 300)
-                    FetchKind.GLOBAL_HOT -> RadioBrowserApi.Query(limit = 300)
-                    FetchKind.NEWS -> RadioBrowserApi.Query(tag = "news", limit = 200)
+                    FetchKind.CHINESE_HOT -> RadioBrowserApi.Query(countryCode = "CN", limit = 500)
+                    FetchKind.GLOBAL_HOT -> RadioBrowserApi.Query(limit = 800)
+                    FetchKind.NEWS -> RadioBrowserApi.Query(tag = "news", limit = 300)
+                    FetchKind.MUSIC -> RadioBrowserApi.Query(tag = "music", limit = 500)
                 }
+                _progressText.value = "正在拉取：${kind.name}"
                 val drafts = api.search(query)
                 val result = repository.importDrafts(drafts)
                 val text = if (drafts.isEmpty()) "获取失败，请检查网络"
                 else "新增 ${result.inserted} 个，跳过重复 ${result.skipped} 个"
                 _message.value = text
+                _progressText.value = ""
                 AppLog.i("SourcesViewModel", "在线获取完成 $text")
             } catch (e: Exception) {
                 AppLog.e("SourcesViewModel", "在线获取失败", e)
                 _message.value = "获取失败：${e.message}"
+                _progressText.value = ""
             } finally {
                 _busy.value = false
             }
         }
     }
 
-    enum class FetchKind { CHINESE_HOT, GLOBAL_HOT, NEWS }
+    enum class FetchKind { CHINESE_HOT, GLOBAL_HOT, NEWS, MUSIC }
 
     // ============ 站点更新 ============
 
@@ -188,7 +195,8 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val targets = if (providerIds.isEmpty()) registry.providers
                 else registry.providers.filter { it.id in providerIds }
-                for (provider in targets) {
+                targets.forEachIndexed { index, provider ->
+                    _progressText.value = "更新中 ${index + 1}/${targets.size}：${provider.displayName}"
                     val result: ProviderResult = try {
                         provider.fetch()
                     } catch (e: Exception) {
@@ -208,6 +216,7 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
                 }
             } finally {
                 _busy.value = false
+                _progressText.value = ""
                 val summary = "站点更新完成：新增 $totalInserted 个电台\n\n" + details.joinToString("\n")
                 withContext(Dispatchers.Main) { onDone(summary) }
             }

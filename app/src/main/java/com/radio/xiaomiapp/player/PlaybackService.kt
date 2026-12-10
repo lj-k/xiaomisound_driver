@@ -116,7 +116,7 @@ class PlaybackService : Service() {
         val wasIdle = PlayerStateHolder.state.value.status == PlayerStateHolder.Status.IDLE
         if (intent?.action != ACTION_PLAY && !foregroundStarted) {
             // 避免 startForegroundService 后 5 秒未 startForeground 导致 ANR
-            ensureForeground("小爱收音机", "未播放")
+            ensureForeground(getString(R.string.app_name), "未播放")
         }
         when (intent?.action) {
             ACTION_PLAY -> {
@@ -243,7 +243,7 @@ class PlaybackService : Service() {
             MediaMetadataCompat.Builder()
                 .putString(
                     MediaMetadataCompat.METADATA_KEY_TITLE,
-                    state.stationName.ifBlank { "小爱收音机" }
+                    state.stationName.ifBlank { getString(R.string.app_name) }
                 )
                 .putString(
                     MediaMetadataCompat.METADATA_KEY_ARTIST,
@@ -619,7 +619,7 @@ class PlaybackService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title.ifBlank { "小爱收音机" })
+            .setContentTitle(title.ifBlank { getString(R.string.app_name) })
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_radio)
             .setContentIntent(openIntent)
@@ -649,14 +649,14 @@ class PlaybackService : Service() {
                 put("param_v2", JSONObject().apply {
                     put("protocol", 1)
                     put("type", 1)
-                    put("title", title.ifBlank { "小爱收音机" })
+                    put("title", title.ifBlank { getString(R.string.app_name) })
                     put("content", text)
                     put("ticker", title)
                     put("deviceType", 1)
                 })
                 put("param_island", JSONObject().apply {
                     put("island_type", "media")
-                    put("title", title.ifBlank { "小爱收音机" })
+                    put("title", title.ifBlank { getString(R.string.app_name) })
                     put("content", text)
                 })
             }

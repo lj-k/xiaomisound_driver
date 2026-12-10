@@ -22,7 +22,7 @@
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:text="小爱收音机"
+        android:text="@string/app_name"
         android:textColor="@color/text_primary"
         android:textSize="12sp"
         android:textStyle="bold" />

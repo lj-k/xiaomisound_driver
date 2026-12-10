@@ -25,12 +25,15 @@ class ScheduleScheduler(
 
     companion object {
         private const val TAG = "ScheduleScheduler"
+        const val ACTION_PREPARE = "com.radio.xiaomiapp.action.SCHEDULE_PREPARE"
         const val ACTION_START = "com.radio.xiaomiapp.action.SCHEDULE_START"
         const val ACTION_STOP = "com.radio.xiaomiapp.action.SCHEDULE_STOP"
         const val EXTRA_TASK_ID = "task_id"
+        const val PRELOAD_LEAD_MS = 2 * 60 * 1000L
 
         fun startRequestCode(taskId: Long): Int = (taskId * 2).toInt()
         fun stopRequestCode(taskId: Long): Int = (taskId * 2 + 1).toInt()
+        fun prepareRequestCode(taskId: Long): Int = 1_000_000 + taskId.toInt()
     }
 
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -56,22 +59,27 @@ class ScheduleScheduler(
         setStartAlarm(task, nextStart)
         val stop = TimeUtils.stopAfter(nextStart, task.stopTime)
         if (stop != null) setStopAlarm(task, stop)
-        AppLog.i(TAG, "已排程任务 ${task.id} 开始=${TimeUtils.formatDateTime(nextStart)}")
+        setPreloadAlarm(task, nextStart - PRELOAD_LEAD_MS)
+        AppLog.i(TAG, "已排程任务 ${task.id} 开始=${TimeUtils.formatDateTime(nextStart)}（提前2分钟预缓冲）")
     }
 
     fun cancel(task: ScheduleTask) {
         alarmManager.cancel(startPendingIntent(task.id))
         alarmManager.cancel(stopPendingIntent(task.id))
+        alarmManager.cancel(preparePendingIntent(task.id))
     }
 
-    /** 触发开始后：设置本次停止（幂等）并安排下一次开始 */
+    /** 触发开始后：设置本次停止（幂等）并安排下一次开始/预缓冲 */
     fun onStartFired(task: ScheduleTask) {
         val now = System.currentTimeMillis()
         val stop = TimeUtils.stopAfter(now, task.stopTime)
         if (stop != null) setStopAlarm(task, stop)
         if (task.repeatMode != ScheduleTask.REPEAT_ONCE) {
             val next = TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays, now + 1000)
-            if (next != null) setStartAlarm(task, next)
+            if (next != null) {
+                setStartAlarm(task, next)
+                setPreloadAlarm(task, next - PRELOAD_LEAD_MS)
+            }
         }
         AppLog.i(TAG, "任务 ${task.id} 已触发")
     }
@@ -94,6 +102,11 @@ class ScheduleScheduler(
     private fun setStopAlarm(task: ScheduleTask, triggerAt: Long) {
         val pending = stopPendingIntent(task.id)
         setAlarm(pending, triggerAt, "停止")
+    }
+
+    private fun setPreloadAlarm(task: ScheduleTask, triggerAt: Long) {
+        if (triggerAt <= System.currentTimeMillis()) return
+        setAlarm(preparePendingIntent(task.id), triggerAt, "预缓冲")
     }
 
     private fun setAlarm(pending: PendingIntent, triggerAt: Long, label: String) {
@@ -133,6 +146,20 @@ class ScheduleScheduler(
         return PendingIntent.getBroadcast(
             context,
             stopRequestCode(taskId),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun preparePendingIntent(taskId: Long): PendingIntent {
+        val intent = Intent(context, ScheduleReceiver::class.java).apply {
+            action = ACTION_PREPARE
+            data = android.net.Uri.parse("xiaomiradio://schedule/prepare/$taskId")
+            putExtra(EXTRA_TASK_ID, taskId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            prepareRequestCode(taskId),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

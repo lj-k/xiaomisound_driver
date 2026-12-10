@@ -97,7 +97,7 @@ class PlayerFragment : Fragment() {
     private fun addAsSchedule() {
         val state = PlayerStateHolder.state.value
         if (state.stationId <= 0) {
-            Toast.makeText(requireContext(), "请先选择电台", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), "请先选择音频源", Toast.LENGTH_SHORT).show()
             return
         }
         (activity as? MainActivity)?.openScheduleEditor(
