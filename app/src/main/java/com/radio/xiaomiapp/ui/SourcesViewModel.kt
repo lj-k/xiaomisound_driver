@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.radio.xiaomiapp.RadioApplication
+import com.radio.xiaomiapp.core.config.UpdateGate
+import com.radio.xiaomiapp.core.export.DatabaseExporter
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.util.StationFacets
 import com.radio.xiaomiapp.core.util.StationFilter
@@ -31,7 +33,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 电台源 ViewModel
- * 版本：0.1.3
+ * 版本：0.1.4
  */
 class SourcesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -171,6 +173,10 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
             _message.value = "正在更新中，请稍候"
             return
         }
+        if (!UpdateGate.tryAcquire()) {
+            _message.value = "已有更新任务在运行，请稍候"
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _busy.value = true
             try {
@@ -195,17 +201,35 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
                 _progressText.value = ""
             } finally {
                 _busy.value = false
+                UpdateGate.release()
             }
         }
     }
 
     enum class FetchKind { CHINESE_HOT, GLOBAL_HOT, NEWS, MUSIC }
 
+    /** 导出音频源、标签与连通性结果为 SQLite 数据库 */
+    fun exportDatabase(onDone: (String?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stations = runCatching { repository.getAll() }.getOrDefault(emptyList())
+            val result = DatabaseExporter.export(
+                getApplication<android.app.Application>(),
+                stations,
+                com.radio.xiaomiapp.BuildConfig.VERSION_NAME
+            )
+            withContext(Dispatchers.Main) { onDone(result.path) }
+        }
+    }
+
     // ============ 站点更新 ============
 
     fun updateSites(providerIds: List<String>, onDone: (String) -> Unit) {
         if (_busy.value) {
             _message.value = "正在更新中，请稍候"
+            return
+        }
+        if (!UpdateGate.tryAcquire()) {
+            _message.value = "已有更新任务在运行，请稍候"
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -237,6 +261,7 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 _busy.value = false
                 _progressText.value = ""
+                UpdateGate.release()
                 val summary = "站点更新完成：新增 $totalInserted 个电台\n\n" + details.joinToString("\n")
                 withContext(Dispatchers.Main) { onDone(summary) }
             }

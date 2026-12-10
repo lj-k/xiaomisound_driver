@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.1.2
+ * 版本：0.1.4
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -84,6 +84,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setDefaultDevice(device: SpeakerDevice) {
         viewModelScope.launch(Dispatchers.IO) { speakerRepository.setDefault(device) }
+    }
+
+    /**
+     * 尝试调用系统内置的小米妙播 SDK 打开设备选择器。
+     * 妙播 SDK 未公开分发，仅在部分 HyperOS 设备/系统内置类存在时生效。
+     */
+    fun openMiPlayPicker(): Boolean {
+        val context = getApplication<Application>()
+        return runCatching {
+            val cls = Class.forName("com.mi.milink.miplay.MiplayAudioManager")
+            val supported = cls.getMethod("supportMiPlay", android.content.Context::class.java)
+                .invoke(null, context) as? Boolean ?: false
+            if (!supported) return false
+            val manager = cls.getConstructor(
+                android.content.Context::class.java,
+                String::class.java
+            ).newInstance(context, "xiaomiradio")
+            val result = cls.getMethod("openRoutePicker").invoke(manager) as? Int ?: -1
+            runCatching { cls.getMethod("release").invoke(manager) }
+            result == 0
+        }.getOrDefault(false)
     }
 
     fun deleteDevice(device: SpeakerDevice) {

@@ -18,4 +18,8 @@
         android:id="@+id/action_add_schedule"
         android:title="@string/action_add_schedule"
         app:showAsAction="never" />
+    <item
+        android:id="@+id/action_export_database"
+        android:title="@string/action_export_database"
+        app:showAsAction="never" />
 </menu>

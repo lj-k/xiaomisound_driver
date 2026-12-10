@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 每日自动更新电台源（后台低优先级，失败不影响启动）
- * 版本：0.1.0
+ * 版本：0.1.4
  */
 class AutoUpdateManager(private val context: Context) {
 
@@ -29,10 +29,15 @@ class AutoUpdateManager(private val context: Context) {
             config.lastSyncAt = 0
         }
         if (!config.isDue()) return
+        if (!UpdateGate.tryAcquire()) {
+            AppLog.i(TAG, "已有更新任务在运行，跳过本次自动更新")
+            return
+        }
         val app = context.applicationContext as RadioApplication
         scope.launch {
-            runCatching {
-                AppLog.i(TAG, "开始每日自动更新电台源")
+            try {
+                runCatching {
+                    AppLog.i(TAG, "开始每日自动更新电台源")
                 var inserted = 0
 
                 // 中文 + 全球热门（每次只拉取 Top，多语言/多风格由手动“更新拉取音频源”补充）
@@ -70,6 +75,9 @@ class AutoUpdateManager(private val context: Context) {
                 AppLog.i(TAG, "自动更新完成，新增 $inserted 个电台")
             }.onFailure {
                 AppLog.w(TAG, "自动更新失败: ${it.message}")
+            }
+            } finally {
+                UpdateGate.release()
             }
         }
     }

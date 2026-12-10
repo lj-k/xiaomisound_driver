@@ -33,6 +33,11 @@
     <!-- 通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 9 及以下保存日志/导出数据库到公共下载目录 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
     <application
         android:name=".RadioApplication"
         android:allowBackup="true"
@@ -50,6 +55,7 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.XiaomiRadio">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

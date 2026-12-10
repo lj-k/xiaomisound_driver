@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 播放器页
- * 版本：0.1.0
+ * 版本：0.1.4
  */
 class PlayerFragment : Fragment() {
 
@@ -185,6 +185,7 @@ class PlayerFragment : Fragment() {
         val names = mutableListOf<String>()
         names += getString(R.string.player_device_local)
         names += devices.map { it.name }
+        names += "小米妙播 / 系统输出"
         names += getString(R.string.devices_title) + " / 扫描"
 
         MaterialAlertDialogBuilder(requireContext())
@@ -192,9 +193,10 @@ class PlayerFragment : Fragment() {
             .setItems(names.toTypedArray()) { _, which ->
                 when {
                     which == 0 -> viewModel.switchDevice(null)
-                    which == devices.size + 1 -> startActivity(
+                    which == devices.size + 2 -> startActivity(
                         android.content.Intent(requireContext(), DevicesActivity::class.java)
                     )
+                    which == devices.size + 1 -> openMiPlayOrHint()
                     else -> {
                         val device = devices[which - 1]
                         if (!device.canCast) {
@@ -210,6 +212,24 @@ class PlayerFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.common_cancel, null)
+            .show()
+    }
+
+    /** 小米妙播：优先调用系统内置 SDK，失败时说明官方入口 */
+    private fun openMiPlayOrHint() {
+        if (viewModel.openMiPlayPicker()) {
+            Toast.makeText(requireContext(), "已打开小米妙播设备选择", Toast.LENGTH_SHORT).show()
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("小米妙播 / 系统输出")
+            .setMessage(
+                "当前系统未提供可调用的妙播 SDK。\n\n" +
+                    "可在下拉控制中心的“小米妙播”里选择音箱；本应用已适配 MediaSession，" +
+                    "播放时也可从通知栏/锁屏媒体卡片的输出按钮选择妙播设备。\n\n" +
+                    "如需本应用内直接列出妙播设备，需要集成小米未公开分发的 miplay-open-sdk。"
+            )
+            .setPositiveButton(R.string.common_ok, null)
             .show()
     }
 

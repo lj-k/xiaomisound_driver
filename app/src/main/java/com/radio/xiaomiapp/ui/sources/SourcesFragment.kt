@@ -1,5 +1,8 @@
 package com.radio.xiaomiapp.ui.sources
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +14,10 @@ import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -28,12 +34,11 @@ import com.radio.xiaomiapp.databinding.FragmentSourcesBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.SourcesViewModel
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
  * 音频源列表页
- * 版本：0.1.3
+ * 版本：0.1.4
  */
 class SourcesFragment : Fragment() {
 
@@ -47,6 +52,14 @@ class SourcesFragment : Fragment() {
     private var pickMode = false
     private var filterSnapshot = StationFilter()
     private var pendingScrollStationId: Long? = null
+    private var pendingExport: (() -> Unit)? = null
+    private val writePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) pendingExport?.invoke() else {
+                Toast.makeText(requireContext(), "需要存储权限才能保存到下载目录", Toast.LENGTH_LONG).show()
+            }
+            pendingExport = null
+        }
 
     private data class FilterChoice(
         val value: String?,
@@ -69,13 +82,35 @@ class SourcesFragment : Fragment() {
         setupSearch()
         setupFilters()
         setupFab()
+        setupImeAndFab()
         observe()
+    }
+
+    /** 搜索键盘弹出时隐藏 FAB，避免“+”按钮上浮遮挡筛选标签 */
+    private fun setupImeAndFab() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            if (!pickMode) {
+                binding.fabAdd.visibility = if (ime > 0) View.GONE else View.VISIBLE
+            }
+            insets
+        }
+        binding.etSearch.setOnFocusChangeListener { _, hasFocus ->
+            if (!pickMode) {
+                binding.fabAdd.visibility = if (hasFocus) View.GONE else View.VISIBLE
+            }
+        }
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
     private fun setupRecycler() {
         adapter = StationAdapter(
             pickMode = pickMode,
-            onClick = { station -> (activity as? MainActivity)?.onStationClicked(station) },
+            onClick = { station ->
+                // 播放会更新 lastPlayedAt 导致重排，记录 id 以便滚动回该条目
+                pendingScrollStationId = station.id
+                (activity as? MainActivity)?.onStationClicked(station)
+            },
             onFavorite = { station ->
                 // 收藏后列表会按“收藏优先”重排，记录 id 以便滚动到新位置，
                 // 避免用户看到条目从当前视口消失。
@@ -369,7 +404,40 @@ class SourcesFragment : Fragment() {
                 addCurrentAsSchedule()
                 true
             }
+            R.id.action_export_database -> {
+                exportDatabase()
+                true
+            }
             else -> false
+        }
+    }
+
+    private fun exportDatabase() = withWritePermission {
+        Toast.makeText(requireContext(), "正在生成数据库…", Toast.LENGTH_SHORT).show()
+        viewModel.exportDatabase { path ->
+            if (!isAdded) return@exportDatabase
+            val message = if (path != null) {
+                "已保存到：\n$path\n\n包含音频源、标签、连通性测试结果。"
+            } else {
+                "导出失败，请检查存储空间或下载目录权限。"
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.action_export_database)
+                .setMessage(message)
+                .setPositiveButton(R.string.common_ok, null)
+                .show()
+        }
+    }
+
+    private fun withWritePermission(action: () -> Unit) {
+        val granted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(
+                requireContext(),
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        if (granted) action() else {
+            pendingExport = action
+            writePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
 
@@ -484,7 +552,10 @@ class SourcesFragment : Fragment() {
         popup.menu.add(0, 4, 3, R.string.common_delete)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                1 -> (activity as? MainActivity)?.playStation(station)
+                1 -> {
+                    pendingScrollStationId = station.id
+                    (activity as? MainActivity)?.playStation(station)
+                }
                 2 -> (activity as? MainActivity)?.openScheduleEditor(station.id, null)
                 3 -> viewModel.checkOne(station)
                 4 -> confirmDelete(station)

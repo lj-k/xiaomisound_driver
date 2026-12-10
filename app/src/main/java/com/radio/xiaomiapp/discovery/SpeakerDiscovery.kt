@@ -17,23 +17,28 @@ import okhttp3.Request
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * 小爱音箱局域网发现：SSDP + mDNS + MiIO UDP 54321 三通道
- * 版本：0.1.2
+ * 小爱音箱局域网发现：SSDP + mDNS（MiIO/MIoT/AirPlay）+ MiIO UDP 54321 三通道
+ * 版本：0.1.4
  */
 class SpeakerDiscovery(private val context: Context) {
 
     companion object {
         private const val TAG = "SpeakerDiscovery"
         private const val MIIO_PORT = 54321
+        private const val MDNS_MIIO = "_miio._udp."
+        private const val MDNS_MIOT = "_miot._udp."
+        private const val MDNS_AIRPLAY = "_airplay._tcp."
+        private const val MDNS_RAOP = "_raop._tcp."
     }
 
-    enum class Channel { SSDP, MDNS, MIIO }
+    enum class Channel { SSDP, MDNS, MIIO, AIRPLAY }
 
     data class DiscoveredSpeaker(
         val ip: String,
@@ -135,11 +140,18 @@ class SpeakerDiscovery(private val context: Context) {
                 }
 
                 val mdnsJob = async {
-                    runCatching {
-                        discoverMdns(devices) { publish() }
-                    }.onFailure {
-                        errors[Channel.MDNS] = it.message ?: "mDNS 扫描失败"
-                        AppLog.w(TAG, "mDNS 扫描失败", it)
+                    // iOS 通过 Bonjour/AirPlay 找音箱；小米妙播设备通常也会广播 MiIO/MIoT
+                    listOf(
+                        MDNS_MIIO to 1200L,
+                        MDNS_MIOT to 900L,
+                        MDNS_AIRPLAY to 1200L,
+                        MDNS_RAOP to 900L
+                    ).forEach { (type, duration) ->
+                        runCatching {
+                            discoverMdns(devices, type, duration) { publish() }
+                        }.onFailure {
+                            AppLog.w(TAG, "mDNS $type 扫描失败: ${it.message}")
+                        }
                     }
                 }
 
@@ -204,6 +216,8 @@ class SpeakerDiscovery(private val context: Context) {
 
     private suspend fun discoverMdns(
         devices: ConcurrentHashMap<String, MutableDevice>,
+        serviceType: String,
+        durationMs: Long,
         onChange: () -> Unit
     ) {
         val resolved = ConcurrentHashMap<String, Boolean>()
@@ -231,14 +245,26 @@ class SpeakerDiscovery(private val context: Context) {
                 override fun onServiceResolved(info: NsdServiceInfo) {
                     val ip = info.host?.hostAddress
                     if (ip != null && resolved.putIfAbsent(ip, true) == null) {
+                        val attrs = runCatching {
+                            info.attributes.mapValues { (_, v) -> String(v, Charsets.UTF_8) }
+                        }.getOrDefault(emptyMap())
+                        fun attr(key: String): String? = attrs.entries
+                            .firstOrNull { it.key.equals(key, true) }?.value
+                        val friendly = attr("fn") ?: attr("name") ?: info.serviceName
+                        val model = attr("model") ?: attr("md")
+                        val isAirplay = serviceType.contains("airplay", true) ||
+                            serviceType.contains("raop", true)
                         devices.compute(ip) { _, existing ->
                             val device = existing ?: MutableDevice(ip)
-                            if (device.name.isNullOrBlank()) device.name = info.serviceName
-                            device.channels += Channel.MDNS
+                            if (device.name.isNullOrBlank()) device.name = friendly
+                            if (device.model.isNullOrBlank()) device.model = model
+                            device.channels += if (isAirplay) Channel.AIRPLAY else Channel.MDNS
+                            val haystack = listOfNotNull(friendly, model, info.serviceName).joinToString(" ")
                             device.isXiaomi = device.isXiaomi ||
-                                info.serviceName.contains("xiaomi", true) ||
-                                info.serviceName.contains("小爱") ||
-                                info.serviceName.contains("miio", true)
+                                haystack.contains("xiaomi", true) ||
+                                haystack.contains("小爱") ||
+                                haystack.contains("miio", true) ||
+                                haystack.contains("mi sound", true)
                             device
                         }
                     }
@@ -280,8 +306,8 @@ class SpeakerDiscovery(private val context: Context) {
         }
 
         try {
-            nsdManager.discoverServices("_miio._udp.", NsdManager.PROTOCOL_DNS_SD, listener)
-            delay(3000)
+            nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
+            delay(durationMs)
         } finally {
             runCatching { nsdManager.stopServiceDiscovery(listener) }
         }
@@ -300,6 +326,20 @@ class SpeakerDiscovery(private val context: Context) {
             val hello = buildMiioHello()
             val targets = buildList {
                 add("255.255.255.255")
+                // 部分路由器丢弃全局广播，补充子网定向广播
+                runCatching {
+                    NetworkInterface.getByInetAddress(InetAddress.getByName(localIp))
+                        ?.interfaceAddresses
+                        ?.firstOrNull { it.broadcast != null }
+                        ?.broadcast
+                        ?.hostAddress
+                }.getOrNull()?.let { add(it) }
+                // 兜底：扫描同 /24 网段，提升 AP 隔离/广播过滤环境下的发现率
+                val prefix = localIp.substringBeforeLast('.', "")
+                if (prefix.isNotBlank()) {
+                    val self = localIp.substringAfterLast('.').toIntOrNull()
+                    (1..254).filter { it != self }.forEach { add("$prefix.$it") }
+                }
             }.distinct()
 
             targets.forEach { target ->
@@ -310,9 +350,9 @@ class SpeakerDiscovery(private val context: Context) {
                             InetAddress.getByName(target), MIIO_PORT
                         )
                     )
-                    AppLog.d(TAG, "已发送 MiIO 握手到 $target")
                 }
             }
+            AppLog.d(TAG, "已发送 MiIO 握手，目标 ${targets.size} 个")
 
             val deadline = System.currentTimeMillis() + 2000
             val buffer = ByteArray(1024)

@@ -9,8 +9,8 @@ import java.net.InetAddress
 import java.net.SocketTimeoutException
 
 /**
- * SSDP 发现（UPnP MediaRenderer）
- * 版本：0.1.0
+ * SSDP 发现（UPnP MediaRenderer / 根设备 / 全部设备）
+ * 版本：0.1.4
  */
 class SsdpDiscovery {
 
@@ -18,7 +18,11 @@ class SsdpDiscovery {
         private const val TAG = "SsdpDiscovery"
         private const val SSDP_HOST = "239.255.255.250"
         private const val SSDP_PORT = 1900
-        private const val SEARCH_TARGET = "urn:schemas-upnp-org:device:MediaRenderer:1"
+        private val SEARCH_TARGETS = listOf(
+            "urn:schemas-upnp-org:device:MediaRenderer:1",
+            "upnp:rootdevice",
+            "ssdp:all"
+        )
     }
 
     data class SsdpResponse(
@@ -38,22 +42,26 @@ class SsdpDiscovery {
                 broadcast = true
             }
             val group = InetAddress.getByName(SSDP_HOST)
-            val request = buildString {
+            fun searchRequest(target: String): ByteArray = buildString {
                 append("M-SEARCH * HTTP/1.1\r\n")
                 append("HOST: $SSDP_HOST:$SSDP_PORT\r\n")
                 append("MAN: \"ssdp:discover\"\r\n")
                 append("MX: 2\r\n")
-                append("ST: $SEARCH_TARGET\r\n")
-                append("USER-AGENT: XiaomiRadio/0.1.0 Android/UPnP1.1\r\n")
+                append("ST: $target\r\n")
+                append("USER-AGENT: XiaomiRadio/0.1.4 Android/UPnP1.1\r\n")
                 append("\r\n")
             }.toByteArray(Charsets.UTF_8)
 
+            // 多 ST 搜索：部分小米设备只响应 rootdevice/ssdp:all，不响应 MediaRenderer
             repeat(2) { round ->
-                runCatching {
-                    socket.send(DatagramPacket(request, request.size, group, SSDP_PORT))
-                    AppLog.d(TAG, "已发送 M-SEARCH #${round + 1}")
-                }.onFailure { AppLog.w(TAG, "发送 M-SEARCH 失败", it) }
-                kotlinx.coroutines.delay(350)
+                SEARCH_TARGETS.forEach { target ->
+                    runCatching {
+                        val request = searchRequest(target)
+                        socket.send(DatagramPacket(request, request.size, group, SSDP_PORT))
+                    }.onFailure { AppLog.w(TAG, "发送 M-SEARCH 失败 target=$target", it) }
+                    kotlinx.coroutines.delay(180)
+                }
+                AppLog.d(TAG, "已发送 M-SEARCH 轮次 #${round + 1}")
             }
 
             val deadline = System.currentTimeMillis() + timeoutMs

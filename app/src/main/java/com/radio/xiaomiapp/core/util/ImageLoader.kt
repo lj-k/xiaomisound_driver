@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,7 +19,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 轻量图片加载器（避免引入 Glide，控制 APK 体积）
- * 版本：0.1.0
+ * 0.1.4：并发限制 + 失败负缓存，避免大量失效图标反复 6 秒超时。
+ * 版本：0.1.4
  */
 object ImageLoader {
 
@@ -25,15 +28,18 @@ object ImageLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
 
+    private val failed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val semaphore = Semaphore(4)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
     fun load(url: String?, imageView: ImageView) {
         imageView.tag = url
-        if (url.isNullOrBlank()) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) {
             imageView.setImageResource(R.drawable.ic_radio)
             return
         }
@@ -43,6 +49,7 @@ object ImageLoader {
             return
         }
         imageView.setImageResource(R.drawable.ic_radio)
+        if (failed.contains(url)) return
         scope.launch {
             val bitmap = fetch(url)
             if (bitmap != null) {
@@ -50,19 +57,24 @@ object ImageLoader {
                 withContext(Dispatchers.Main) {
                     if (imageView.tag == url) imageView.setImageBitmap(bitmap)
                 }
+            } else {
+                if (failed.size > 800) failed.clear()
+                failed.add(url)
             }
         }
     }
 
-    private fun fetch(url: String): Bitmap? = runCatching {
-        val request = Request.Builder().url(url).header("User-Agent", "XiaomiRadio/0.1.0").build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val bytes = response.body?.bytes() ?: return null
-            if (bytes.size > 512 * 1024) return null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }
-    }.onFailure {
-        AppLog.d("ImageLoader", "加载图标失败: ${it.message}")
-    }.getOrNull()
+    private suspend fun fetch(url: String): Bitmap? = semaphore.withPermit {
+        runCatching {
+            val request = Request.Builder().url(url).header("User-Agent", "XiaomiRadio/0.1.4").build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val bytes = response.body?.bytes() ?: return@runCatching null
+                if (bytes.size > 512 * 1024) return@runCatching null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.onFailure {
+            AppLog.d("ImageLoader", "加载图标失败: ${it.message}")
+        }.getOrNull()
+    }
 }

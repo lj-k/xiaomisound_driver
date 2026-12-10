@@ -1,6 +1,29 @@
 # Changelog
 
-> 版本号：0.1.3
+> 版本号：0.1.4
+
+## 0.1.4 (2026-12-10)
+
+### 新增
+- 导出数据库：音频源、标签（country/language/genre/tag）、连通性测试结果导出为 SQLite `.db`，保存到“下载/XiaomiSoundDriver”
+- 运行日志直接保存到系统默认下载文件夹（Android 10+ MediaStore，Android 9- 申请存储权限），保留分享入口
+- 音箱发现增强：新增 AirPlay/Bonjour（`_airplay._tcp`、`_raop._tcp`）、MiOT（`_miot._udp`）通道；SSDP 增加 `upnp:rootdevice`/`ssdp:all`；MiIO 增加子网定向广播与 /24 扫描
+- 播放页设备选择新增“小米妙播 / 系统输出”：HyperOS 内置妙播 SDK 可用时直接打开选择器，否则提示从控制中心/通知栏媒体输出选择
+
+### 修复
+- 音频源搜索框弹出键盘时 FAB 上浮遮挡筛选标签：键盘/搜索聚焦时隐藏 FAB，并设置 adjustResize
+- 音频源点击播放后条目消失：播放更新 lastPlayedAt 触发重排时自动滚动到该条目
+- 快速切换电台时旧播放任务取消被当作失败提示“p1 was cancelled”
+- HTTP 404/403 音频流显示原始错误码：改为“音频流地址失效（服务器返回错误）”
+- 日志中 Radio Browser 反复超时/DNS 失败：增加公共镜像、DNS 熔断与主机缓存失效
+- 启动自动更新与手动更新并发重复请求：新增全局 UpdateGate 互斥
+- 大量失效图标反复 6 秒超时：限制并发 4、超时降至 3/5 秒、失败负缓存
+
+### 构建
+- versionCode=104 / versionName=0.1.4
+- JVM 单测 64 项全部通过（0 失败）
+- Release APK 3,466,912 字节（约 3.31MB），SHA256 `fcc722591eb632dcd05411de2ba1827cdab875b95d27e73ec51ee5b6b9d634d9`
+- 签名：RSA 2048，CN=XiaomiSoundDriver，与 0.1.0~0.1.3 一致
 
 ## 0.1.3 (2026-12-10)
 

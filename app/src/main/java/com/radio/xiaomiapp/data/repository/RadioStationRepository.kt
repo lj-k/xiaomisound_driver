@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 电台仓库
- * 版本：0.1.3
+ * 版本：0.1.4
  */
 class RadioStationRepository(private val dao: RadioStationDao) {
 
@@ -26,6 +26,7 @@ class RadioStationRepository(private val dao: RadioStationDao) {
     fun observeProviders(): Flow<List<String>> = dao.observeProviders()
 
     suspend fun getById(id: Long): RadioStation? = dao.getById(id)
+    suspend fun getAll(): List<RadioStation> = dao.getAll()
     suspend fun findByUrl(url: String): RadioStation? = dao.getByUrl(url)
     suspend fun count(): Int = dao.count()
 

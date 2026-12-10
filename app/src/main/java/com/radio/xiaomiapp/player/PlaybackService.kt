@@ -41,7 +41,7 @@ import kotlinx.coroutines.withContext
 /**
  * 播放前台服务：本地 ExoPlayer 与 DLNA 音箱播放
  * 0.1.3：规范化 MediaStyle 媒体通知，澎湃OS/红米K60U 超级岛将自动展示播放卡片。
- * 版本：0.1.3
+ * 版本：0.1.4
  */
 class PlaybackService : Service() {
 
@@ -350,6 +350,9 @@ class PlaybackService : Service() {
                     playLocal(station, resolvedUrl)
                 }
                 withContext(Dispatchers.IO) { app.stationRepository.markPlayed(station.id) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 快速切台时旧任务被取消是正常流程，不能当成播放失败提示
+                throw e
             } catch (e: Exception) {
                 AppLog.e(TAG, "播放流程异常", e)
                 fail(e.message ?: "播放失败")
@@ -593,6 +596,8 @@ class PlaybackService : Service() {
         error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "音频流不存在或已失效"
         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "网络连接失败，请检查网络"
         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "连接超时，请稍后重试"
+        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            "音频流地址失效（服务器返回错误），请换台或重新检测"
         error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "音频格式不支持"
         else -> "播放失败：${error.errorCodeName}"
     }
