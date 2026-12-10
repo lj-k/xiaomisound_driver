@@ -18,17 +18,22 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.core.util.DisplayLabels
 import com.radio.xiaomiapp.core.util.StationFilter
 import com.radio.xiaomiapp.core.util.StationFilterEngine
+import com.radio.xiaomiapp.core.util.TagNormalizer
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.SheetStationPickerBinding
 import com.radio.xiaomiapp.ui.ScheduleViewModel
 import com.radio.xiaomiapp.ui.sources.StationAdapter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 定时任务选台：搜索 + 地区/语言/风格/收藏筛选
- * 版本：0.1.2
+ * 版本：0.1.3
  */
 class StationPickerDialog : DialogFragment() {
 
@@ -45,6 +50,13 @@ class StationPickerDialog : DialogFragment() {
     private lateinit var adapter: StationAdapter
     private var allStations: List<RadioStation> = emptyList()
     private var filter = StationFilter()
+    private var renderJob: Job? = null
+
+    private data class DropdownValues(
+        val countries: List<Pair<String, String>>,
+        val languages: List<Pair<String, String>>,
+        val genres: List<Pair<String, String>>
+    )
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = SheetStationPickerBinding.inflate(inflater, container, false)
@@ -93,55 +105,77 @@ class StationPickerDialog : DialogFragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.stations.collect { stations ->
                     allStations = stations
-                    setupDropdowns(stations)
+                    val values = withContext(Dispatchers.Default) { buildDropdownValues(stations) }
+                    setupDropdowns(values)
                     render()
                 }
             }
         }
     }
 
-    private fun setupDropdowns(stations: List<RadioStation>) {
-        bindDropdown(
-            binding.pickFilterRegion,
-            stations.mapNotNull { it.country?.takeIf { c -> c.isNotBlank() } }.distinct().sorted()
-        ) { value -> filter = filter.copy(country = value); render() }
-        bindDropdown(
-            binding.pickFilterLanguage,
-            stations.mapNotNull { it.language?.takeIf { l -> l.isNotBlank() } }.distinct().sorted()
-        ) { value -> filter = filter.copy(language = value); render() }
-        bindDropdown(
-            binding.pickFilterGenre,
-            stations.mapNotNull { it.category?.takeIf { c -> c.isNotBlank() } }.distinct().sorted()
-        ) { value -> filter = filter.copy(genre = value); render() }
+    private fun buildDropdownValues(stations: List<RadioStation>): DropdownValues = DropdownValues(
+        countries = stations.mapNotNull { TagNormalizer.country(it.country) }
+            .distinct().sorted().map { it to it },
+        languages = stations.flatMap { TagNormalizer.languageTokens(it.language) }
+            .distinct().sorted().map { it to DisplayLabels.language(it) },
+        genres = stations.flatMap { TagNormalizer.genreTokens(it.category, it.tags) }
+            .distinct().sorted().map { it to DisplayLabels.genre(it) }
+    )
+
+    private fun setupDropdowns(values: DropdownValues) {
+        bindDropdown(binding.pickFilterRegion, values.countries) { value ->
+            filter = filter.copy(country = value); render()
+        }
+        bindDropdown(binding.pickFilterLanguage, values.languages) { value ->
+            filter = filter.copy(language = value); render()
+        }
+        bindDropdown(binding.pickFilterGenre, values.genres) { value ->
+            filter = filter.copy(genre = value); render()
+        }
     }
 
-    private fun bindDropdown(view: AutoCompleteTextView, values: List<String>, onSelect: (String?) -> Unit) {
-        val items = listOf("全部") + values
-        view.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, items))
+    private fun bindDropdown(
+        view: AutoCompleteTextView,
+        values: List<Pair<String, String>>,
+        onSelect: (String?) -> Unit
+    ) {
+        val items = listOf(null to "全部") + values
+        view.setAdapter(
+            ArrayAdapter(
+                requireContext(),
+                android.R.layout.simple_dropdown_item_1line,
+                items.map { it.second }
+            )
+        )
         view.dropDownWidth = (280 * resources.displayMetrics.density).toInt()
         view.setOnClickListener { view.showDropDown() }
         view.setOnItemClickListener { _, _, position, _ ->
-            val value = if (position == 0) null else items[position]
-            view.setText(value ?: "", false)
+            val value = items.getOrNull(position)?.first
+            view.setText(items.getOrNull(position)?.second.orEmpty(), false)
             onSelect(value)
         }
     }
 
     private fun render() {
-        val list = StationFilterEngine.apply(allStations, filter)
-        adapter.submitList(list)
-        binding.tvPickCount.text = getString(R.string.filter_result_fmt, list.size)
-        binding.tvPickEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-        binding.recyclerPick.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-        binding.pickChipFavorite.setBackgroundResource(
-            if (filter.favoritesOnly) R.drawable.bg_chip_selected else R.drawable.bg_chip
-        )
-        binding.pickChipFavorite.setTextColor(
-            ContextCompat.getColor(
-                requireContext(),
-                if (filter.favoritesOnly) R.color.white else R.color.text_secondary
+        renderJob?.cancel()
+        renderJob = viewLifecycleOwner.lifecycleScope.launch {
+            val list = withContext(Dispatchers.Default) {
+                StationFilterEngine.apply(allStations, filter)
+            }
+            adapter.submitList(list)
+            binding.tvPickCount.text = getString(R.string.filter_result_fmt, list.size)
+            binding.tvPickEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            binding.recyclerPick.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+            binding.pickChipFavorite.setBackgroundResource(
+                if (filter.favoritesOnly) R.drawable.bg_chip_selected else R.drawable.bg_chip
             )
-        )
+            binding.pickChipFavorite.setTextColor(
+                ContextCompat.getColor(
+                    requireContext(),
+                    if (filter.favoritesOnly) R.color.white else R.color.text_secondary
+                )
+            )
+        }
     }
 
     override fun onStart() {

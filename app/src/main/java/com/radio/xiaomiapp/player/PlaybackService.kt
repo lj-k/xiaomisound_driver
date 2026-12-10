@@ -8,8 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.os.Build
-import android.os.Bundle
 import android.os.IBinder
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -37,11 +37,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * 播放前台服务：本地 ExoPlayer 与 DLNA 音箱播放
- * 版本：0.1.2
+ * 0.1.3：规范化 MediaStyle 媒体通知，澎湃OS/红米K60U 超级岛将自动展示播放卡片。
+ * 版本：0.1.3
  */
 class PlaybackService : Service() {
 
@@ -106,6 +106,11 @@ class PlaybackService : Service() {
     private var foregroundStarted = false
     private var mediaSession: MediaSessionCompat? = null
     private var audioFocus: AudioFocusManager? = null
+
+    /** 媒体通知的大图：无专辑图时使用应用图标，保证超级岛播放卡片完整 */
+    private val defaultArtwork by lazy {
+        runCatching { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher) }.getOrNull()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -191,6 +196,10 @@ class PlaybackService : Service() {
                 override fun onStop() = stopPlayback(notify = true)
             })
             setSessionActivity(sessionActivity)
+            setFlags(
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
             isActive = true
         }
         mediaSession = session
@@ -257,6 +266,16 @@ class PlaybackService : Service() {
                     MediaMetadataCompat.METADATA_KEY_ARTIST,
                     if (state.deviceId > 0) state.deviceName else "手机本地"
                 )
+                .putString(
+                    MediaMetadataCompat.METADATA_KEY_ALBUM,
+                    state.stationSubtitle.ifBlank { getString(R.string.app_name) }
+                )
+                .putString(
+                    MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,
+                    state.stationSubtitle
+                )
+                .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, defaultArtwork)
+                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, defaultArtwork)
                 .build()
         )
     }
@@ -626,7 +645,8 @@ class PlaybackService : Service() {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_PLAYER),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val toggleIntent = PendingIntent.getService(
@@ -642,17 +662,34 @@ class PlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val state = PlayerStateHolder.state.value
+        val playing = state.status == PlayerStateHolder.Status.PLAYING ||
+            state.status == PlayerStateHolder.Status.BUFFERING ||
+            state.status == PlayerStateHolder.Status.CONNECTING
+        val toggleIcon = if (playing) {
+            android.R.drawable.ic_media_pause
+        } else {
+            android.R.drawable.ic_media_play
+        }
+        val toggleLabel = if (playing) "暂停" else "播放"
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title.ifBlank { getString(R.string.app_name) })
             .setContentText(text)
+            .setSubText(state.stationSubtitle.ifBlank { null })
             .setSmallIcon(R.drawable.ic_radio)
+            .setLargeIcon(defaultArtwork)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(0, "播放/暂停", toggleIntent)
-            .addAction(0, "停止", stopIntent)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            // 媒体通知标准动作：澎湃OS 会据此生成超级岛/媒体播放卡片
+            .addAction(toggleIcon, toggleLabel, toggleIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopIntent)
 
         mediaSession?.let { session ->
             builder.setStyle(
@@ -662,33 +699,8 @@ class PlaybackService : Service() {
             )
         }
 
-        decorateFocusNotification(builder, title, text)
         return builder.build()
     }
 
-    /** 澎湃OS 焦点通知/超级岛（能力不可用时自动降级普通通知） */
-    private fun decorateFocusNotification(builder: NotificationCompat.Builder, title: String, text: String) {
-        runCatching {
-            val focus = JSONObject().apply {
-                put("param_v2", JSONObject().apply {
-                    put("protocol", 1)
-                    put("type", 1)
-                    put("title", title.ifBlank { getString(R.string.app_name) })
-                    put("content", text)
-                    put("ticker", title)
-                    put("deviceType", 1)
-                })
-                put("param_island", JSONObject().apply {
-                    put("island_type", "media")
-                    put("title", title.ifBlank { getString(R.string.app_name) })
-                    put("content", text)
-                })
-            }
-            val bundle = Bundle().apply {
-                putString("miui.focus.param", focus.toString())
-                putBoolean("miui.focus.filterWhenNoPermission", true)
-            }
-            builder.addExtras(bundle)
-        }.onFailure { AppLog.d(TAG, "焦点通知扩展不可用: ${it.message}") }
-    }
+    /** 澎湃OS 焦点通知/超级岛由标准 MediaStyle 媒体通知自动生成（官方媒体通知适配方案） */
 }

@@ -2,7 +2,8 @@ package com.radio.xiaomiapp.core.util
 
 /**
  * 展示名称映射（筛选下拉与列表共用）
- * 版本：0.1.1
+ * 0.1.3：补齐国家/语言/风格的归一化主词展示。
+ * 版本：0.1.3
  */
 object DisplayLabels {
 
@@ -19,6 +20,9 @@ object DisplayLabels {
         "somafm" -> "SomaFM"
         else -> id
     }
+
+    /** 国家/地区主词已是中文，未知值原样展示 */
+    fun country(value: String?): String = TagNormalizer.country(value).orEmpty()
 
     fun language(token: String): String = when (token.lowercase()) {
         "chinese" -> "中文"
@@ -41,6 +45,97 @@ object DisplayLabels {
         "vietnamese" -> "越南语"
         "indonesian" -> "印尼语"
         "malay" -> "马来语"
+        "tamil" -> "泰米尔语"
+        "telugu" -> "泰卢固语"
+        "malayalam" -> "马拉雅拉姆语"
+        "kannada" -> "卡纳达语"
+        "gujarati" -> "古吉拉特语"
+        "marathi" -> "马拉地语"
+        "punjabi" -> "旁遮普语"
+        "bengali" -> "孟加拉语"
+        "urdu" -> "乌尔都语"
+        "nepali" -> "尼泊尔语"
+        "sinhala" -> "僧伽罗语"
+        "bhojpuri" -> "博杰普尔语"
+        "odia" -> "奥里亚语"
+        "sanskrit" -> "梵语"
+        "khmer" -> "高棉语"
+        "lao" -> "老挝语"
+        "burmese" -> "缅甸语"
+        "filipino" -> "菲律宾语"
+        "swahili" -> "斯瓦希里语"
+        "amharic" -> "阿姆哈拉语"
+        "oromo" -> "奥罗莫语"
+        "somali" -> "索马里语"
+        "hausa" -> "豪萨语"
+        "yoruba" -> "约鲁巴语"
+        "igbo" -> "伊博语"
+        "zulu" -> "祖鲁语"
+        "xhosa" -> "科萨语"
+        "afrikaans" -> "南非荷兰语"
+        "chichewa" -> "齐切瓦语"
+        "kinyarwanda" -> "卢旺达语"
+        "kirundi" -> "基隆迪语"
+        "luganda" -> "卢干达语"
+        "shona" -> "绍纳语"
+        "sesotho" -> "塞索托语"
+        "setswana" -> "茨瓦纳语"
+        "pijin" -> "皮金语"
+        "creole" -> "克里奥尔语"
+        "berber" -> "柏柏尔语"
+        "guarani" -> "瓜拉尼语"
+        "quechua" -> "克丘亚语"
+        "aymara" -> "艾马拉语"
+        "nahuatl" -> "纳瓦特尔语"
+        "maori" -> "毛利语"
+        "hawaiian" -> "夏威夷语"
+        "aboriginal" -> "原住民语"
+        "catalan" -> "加泰罗尼亚语"
+        "basque" -> "巴斯克语"
+        "galician" -> "加利西亚语"
+        "esperanto" -> "世界语"
+        "latin" -> "拉丁语"
+        "icelandic" -> "冰岛语"
+        "irish" -> "爱尔兰语"
+        "welsh" -> "威尔士语"
+        "scottish gaelic" -> "苏格兰盖尔语"
+        "maltese" -> "马耳他语"
+        "luxembourgish" -> "卢森堡语"
+        "albanian" -> "阿尔巴尼亚语"
+        "macedonian" -> "马其顿语"
+        "montenegrin" -> "黑山语"
+        "bosnian" -> "波斯尼亚语"
+        "belarusian" -> "白俄罗斯语"
+        "lithuanian" -> "立陶宛语"
+        "latvian" -> "拉脱维亚语"
+        "estonian" -> "爱沙尼亚语"
+        "georgian" -> "格鲁吉亚语"
+        "armenian" -> "亚美尼亚语"
+        "azerbaijani" -> "阿塞拜疆语"
+        "kazakh" -> "哈萨克语"
+        "uzbek" -> "乌兹别克语"
+        "mongolian" -> "蒙古语"
+        "dari" -> "达里语"
+        "pashto" -> "普什图语"
+        "kurdish" -> "库尔德语"
+        "hebrew" -> "希伯来语"
+        "persian" -> "波斯语"
+        "greek" -> "希腊语"
+        "bulgarian" -> "保加利亚语"
+        "romanian" -> "罗马尼亚语"
+        "hungarian" -> "匈牙利语"
+        "serbian" -> "塞尔维亚语"
+        "croatian" -> "克罗地亚语"
+        "slovak" -> "斯洛伐克语"
+        "slovenian" -> "斯洛文尼亚语"
+        "czech" -> "捷克语"
+        "ukrainian" -> "乌克兰语"
+        "danish" -> "丹麦语"
+        "norwegian" -> "挪威语"
+        "swedish" -> "瑞典语"
+        "finnish" -> "芬兰语"
+        "javanese" -> "爪哇语"
+        "sundanese" -> "巽他语"
         else -> token
     }
 
@@ -48,24 +143,56 @@ object DisplayLabels {
         "news" -> "新闻"
         "talk" -> "谈话"
         "music" -> "音乐"
-        "jazz" -> "爵士"
-        "classical" -> "古典"
-        "rock" -> "摇滚"
         "pop" -> "流行"
+        "rock" -> "摇滚"
         "dance" -> "舞曲"
         "electronic" -> "电子"
-        "sports" -> "体育"
+        "jazz" -> "爵士"
+        "classical" -> "古典"
         "oldies" -> "怀旧"
-        "folk" -> "民谣"
-        "country" -> "乡村"
-        "hip hop" -> "嘻哈"
         "ambient" -> "氛围"
         "chillout" -> "放松"
+        "country" -> "乡村"
+        "folk" -> "民谣"
+        "hiphop" -> "嘻哈"
+        "rnb" -> "节奏布鲁斯"
+        "soul" -> "灵魂乐"
+        "funk" -> "放克"
+        "metal" -> "金属"
+        "punk" -> "朋克"
+        "alternative" -> "另类"
+        "indie" -> "独立"
+        "reggae" -> "雷鬼"
+        "reggaeton" -> "雷击顿"
+        "latin" -> "拉丁"
+        "sports" -> "体育"
+        "comedy" -> "喜剧"
+        "culture" -> "文化"
+        "religious" -> "宗教"
+        "holiday" -> "节日"
+        "politics" -> "政治"
+        "entertainment" -> "娱乐"
+        "public" -> "公共广播"
+        "world" -> "世界音乐"
+        "soundtrack" -> "原声"
+        "disco" -> "迪斯科"
+        "blues" -> "蓝调"
+        "60s" -> "60年代"
+        "70s" -> "70年代"
+        "80s" -> "80年代"
+        "90s" -> "90年代"
+        "00s" -> "00年代"
+        "bollywood" -> "宝莱坞"
         else -> token
     }
 
     fun stationLanguage(raw: String?): String {
-        val tokens = StationFacets.splitTokens(raw)
+        val tokens = TagNormalizer.languageTokens(raw)
         return if (tokens.isEmpty()) "" else tokens.joinToString(" / ") { language(it) }
+    }
+
+    fun stationGenre(station: com.radio.xiaomiapp.data.entity.RadioStation): String {
+        val tokens = TagNormalizer.genreTokens(station.category, station.tags)
+        return tokens.joinToString(" / ") { genre(it) }
     }
 }

@@ -91,9 +91,11 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- AppWidgetProvider 必须 exported，否则桌面/系统无法投递 APPWIDGET_UPDATE，
+             表现为“载入窗口小部件时出现问题” -->
         <receiver
             android:name=".widget.RadioWidgetProvider"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.radio.xiaomiapp.widget.TOGGLE" />
@@ -108,7 +110,7 @@
 
         <receiver
             android:name=".widget.RadioWidgetSmallProvider"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.radio.xiaomiapp.widget.TOGGLE" />

@@ -4,19 +4,23 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.radio.xiaomiapp.data.entity.RadioStation
 import kotlinx.coroutines.flow.Flow
 
 /**
  * 电台 DAO
- * 版本：0.1.0
+ * 版本：0.1.3
  */
 @Dao
 interface RadioStationDao {
 
     @Query("SELECT * FROM radio_sources ORDER BY isFavorite DESC, name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<RadioStation>>
+
+    @Query("SELECT * FROM radio_sources")
+    suspend fun getAll(): List<RadioStation>
 
     @Query("SELECT * FROM radio_sources WHERE id = :id")
     suspend fun getById(id: Long): RadioStation?
@@ -36,32 +40,28 @@ interface RadioStationDao {
     @Update
     suspend fun update(station: RadioStation)
 
+    @Update
+    suspend fun updateAll(stations: List<RadioStation>)
+
+    /** 导入时一次性插入/更新，避免 4000+ 条逐条写引发大量 Flow 回调 */
+    @Transaction
+    suspend fun upsertAll(inserts: List<RadioStation>, updates: List<RadioStation>): Int {
+        val ids = if (inserts.isNotEmpty()) insertIgnoreAll(inserts) else emptyList()
+        if (updates.isNotEmpty()) updateAll(updates)
+        return ids.count { it != -1L }
+    }
+
     @Query("UPDATE radio_sources SET isFavorite = :favorite, updatedAt = :now WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean, now: Long = System.currentTimeMillis())
 
     @Query("UPDATE radio_sources SET connectionStatus = :status, lastCheckedAt = :now WHERE id = :id")
     suspend fun setConnectionStatus(id: Long, status: String, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE radio_sources SET connectionStatus = :status, lastCheckedAt = :now WHERE id IN (:ids)")
+    suspend fun setConnectionStatusBatch(ids: List<Long>, status: String, now: Long = System.currentTimeMillis())
+
     @Query("UPDATE radio_sources SET lastPlayedAt = :now, playCount = playCount + 1 WHERE id = :id")
     suspend fun markPlayed(id: Long, now: Long = System.currentTimeMillis())
-
-    @Query(
-        "UPDATE radio_sources SET name = :name, iconUrl = :icon, country = :country, language = :language, " +
-            "category = :genre, tags = :tags, streamFormat = :format, website = :website, updatedAt = :now " +
-            "WHERE streamUrl = :url"
-    )
-    suspend fun updateMetadataByUrl(
-        url: String,
-        name: String,
-        icon: String?,
-        country: String?,
-        language: String?,
-        genre: String?,
-        tags: String?,
-        format: String?,
-        website: String?,
-        now: Long
-    )
 
     @Query(
         "DELETE FROM radio_sources WHERE id IN (" +

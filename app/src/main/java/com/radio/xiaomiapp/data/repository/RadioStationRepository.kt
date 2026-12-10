@@ -1,6 +1,7 @@
 package com.radio.xiaomiapp.data.repository
 
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.util.TagNormalizer
 import com.radio.xiaomiapp.data.dao.RadioStationDao
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.sources.StationDraft
@@ -8,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 电台仓库
- * 版本：0.1.0
+ * 版本：0.1.3
  */
 class RadioStationRepository(private val dao: RadioStationDao) {
 
@@ -39,47 +40,59 @@ class RadioStationRepository(private val dao: RadioStationDao) {
         val unique = drafts
             .filter { it.streamUrl.startsWith("http") && it.name.isNotBlank() }
             .distinctBy { it.streamUrl }
-        val entities = unique.map { draft ->
-            RadioStation(
+        val existingByUrl = runCatching { dao.getAll().associateBy { it.streamUrl } }
+            .getOrElse { emptyMap() }
+
+        val inserts = ArrayList<RadioStation>(unique.size)
+        val updates = ArrayList<RadioStation>()
+
+        unique.forEach { draft ->
+            val entity = RadioStation(
                 name = draft.name.trim().take(120),
                 streamUrl = draft.streamUrl.trim(),
                 description = draft.description,
                 website = draft.website,
                 iconUrl = draft.logoUrl,
-                category = draft.genre,
-                language = draft.language,
-                country = draft.country,
+                // 入库即归一化，保证不同站点写法的国家/语言/风格一致
+                category = TagNormalizer.genreTokens(draft.genre, null)
+                    .joinToString(", ").ifBlank { null },
+                language = TagNormalizer.languageTokens(draft.language)
+                    .joinToString(", ").ifBlank { null },
+                country = TagNormalizer.country(draft.country),
                 source = draft.provider,
-                tags = draft.tags,
+                tags = draft.tags?.trim()?.ifBlank { null },
                 streamFormat = draft.streamFormat,
                 bitrate = draft.bitrate,
                 codec = draft.codec,
                 createdAt = now,
                 updatedAt = now
             )
-        }
-        val ids = runCatching { dao.insertIgnoreAll(entities) }.getOrElse {
-            AppLog.e("StationRepository", "批量导入失败", it)
-            emptyList()
-        }
-        val inserted = ids.count { it != -1L }
-
-        // 已存在的同一 streamUrl 只更新元数据，保留收藏/播放次数/最近播放
-        unique.forEach { draft ->
-            runCatching {
-                dao.updateMetadataByUrl(
-                    url = draft.streamUrl.trim(),
-                    name = draft.name.trim().take(120),
-                    icon = draft.logoUrl,
-                    country = draft.country,
-                    language = draft.language,
-                    genre = draft.genre,
-                    tags = draft.tags,
-                    format = draft.streamFormat,
-                    website = draft.website,
-                    now = now
+            val old = existingByUrl[entity.streamUrl]
+            if (old == null) {
+                inserts += entity
+            } else {
+                // 已存在：更新元数据，保留收藏/播放次数/最近播放/连接状态
+                updates += old.copy(
+                    name = entity.name,
+                    description = entity.description ?: old.description,
+                    website = entity.website ?: old.website,
+                    iconUrl = entity.iconUrl ?: old.iconUrl,
+                    category = entity.category ?: old.category,
+                    language = entity.language ?: old.language,
+                    country = entity.country ?: old.country,
+                    tags = entity.tags ?: old.tags,
+                    streamFormat = entity.streamFormat ?: old.streamFormat,
+                    bitrate = if (entity.bitrate > 0) entity.bitrate else old.bitrate,
+                    codec = entity.codec ?: old.codec,
+                    updatedAt = now
                 )
             }
+        }
+
+        // 单事务写入：只触发一次 Room 失效通知，避免 UI 收到数千次增量更新
+        val inserted = runCatching { dao.upsertAll(inserts, updates) }.getOrElse {
+            AppLog.e("StationRepository", "批量导入失败", it)
+            0
         }
 
         // 库内上限 5000，优先清理未收藏且最久未播放
@@ -99,6 +112,11 @@ class RadioStationRepository(private val dao: RadioStationDao) {
 
     suspend fun setConnectionStatus(id: Long, status: String) {
         dao.setConnectionStatus(id, status)
+    }
+
+    suspend fun setConnectionStatusBatch(ids: List<Long>, status: String) {
+        if (ids.isEmpty()) return
+        dao.setConnectionStatusBatch(ids, status)
     }
 
     suspend fun markPlayed(id: Long) {

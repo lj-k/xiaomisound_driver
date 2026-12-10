@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 音频源列表页
- * 版本：0.1.2
+ * 版本：0.1.3
  */
 class SourcesFragment : Fragment() {
 
@@ -45,8 +45,8 @@ class SourcesFragment : Fragment() {
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
     private var pickMode = false
-    private var stationsSnapshot: List<RadioStation> = emptyList()
     private var filterSnapshot = StationFilter()
+    private var pendingScrollStationId: Long? = null
 
     private data class FilterChoice(
         val value: String?,
@@ -76,7 +76,12 @@ class SourcesFragment : Fragment() {
         adapter = StationAdapter(
             pickMode = pickMode,
             onClick = { station -> (activity as? MainActivity)?.onStationClicked(station) },
-            onFavorite = { station -> viewModel.toggleFavorite(station) },
+            onFavorite = { station ->
+                // 收藏后列表会按“收藏优先”重排，记录 id 以便滚动到新位置，
+                // 避免用户看到条目从当前视口消失。
+                pendingScrollStationId = station.id
+                viewModel.toggleFavorite(station)
+            },
             onMore = { station, anchor -> showMoreMenu(station, anchor) }
         )
         binding.recyclerSources.layoutManager = LinearLayoutManager(requireContext())
@@ -125,24 +130,26 @@ class SourcesFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    combine(viewModel.allStations, viewModel.filter) { stations, filter ->
-                        stations to filter
-                    }.collect { (stations, filter) ->
-                        stationsSnapshot = stations
-                        filterSnapshot = filter
-                        renderFilters()
-                    }
-                }
-                launch {
-                    viewModel.filtered.collect { list ->
-                        adapter.submitList(list)
-                        binding.tvResultCount.text = getString(R.string.filter_result_fmt, list.size)
-                        val empty = list.isEmpty()
+                    // 列表与五维分面来自同一次后台计算，计数不会落后于列表
+                    viewModel.computation.collect { comp ->
+                        // 与计算同帧刷新筛选快照，避免下拉选中态落后一帧
+                        filterSnapshot = viewModel.filter.value
+                        val target = pendingScrollStationId
+                        adapter.submitList(comp.filtered) {
+                            if (target != null) {
+                                val index = comp.filtered.indexOfFirst { it.id == target }
+                                if (index >= 0) binding.recyclerSources.scrollToPosition(index)
+                                pendingScrollStationId = null
+                            }
+                        }
+                        binding.tvResultCount.text = getString(R.string.filter_result_fmt, comp.filtered.size)
+                        val empty = comp.filtered.isEmpty()
                         binding.viewEmpty.visibility = if (empty) View.VISIBLE else View.GONE
                         binding.recyclerSources.visibility = if (empty) View.GONE else View.VISIBLE
                         binding.viewEmpty.setText(
                             if (filterSnapshot.isActive) R.string.sources_empty_filter else R.string.sources_empty
                         )
+                        renderFilters(comp.stats)
                     }
                 }
                 launch {
@@ -186,8 +193,8 @@ class SourcesFragment : Fragment() {
     /**
      * 下拉选项随当前结果动态变化：计数、隐藏 0 选项（已选项保留在末尾）
      */
-    private fun renderFilters() {
-        val facets = StationFacets.build(stationsSnapshot, filterSnapshot)
+    private fun renderFilters(stats: StationFacets.Stats) {
+        val facets = stats.facets
 
         bindFilter(
             binding.filterRegion,
@@ -196,7 +203,7 @@ class SourcesFragment : Fragment() {
                 facets.countries,
                 filterSnapshot.country,
                 getString(R.string.filter_all_region),
-                StationFacets.countMatching(stationsSnapshot, filterSnapshot, StationFacets.Dimension.COUNTRY),
+                stats.allCounts[StationFacets.Dimension.COUNTRY] ?: 0,
                 { it }
             )
         )
@@ -207,7 +214,7 @@ class SourcesFragment : Fragment() {
                 facets.languages,
                 filterSnapshot.language,
                 getString(R.string.filter_all_language),
-                StationFacets.countMatching(stationsSnapshot, filterSnapshot, StationFacets.Dimension.LANGUAGE),
+                stats.allCounts[StationFacets.Dimension.LANGUAGE] ?: 0,
                 { DisplayLabels.language(it) }
             )
         )
@@ -218,7 +225,7 @@ class SourcesFragment : Fragment() {
                 facets.genres,
                 filterSnapshot.genre,
                 getString(R.string.filter_all_genre),
-                StationFacets.countMatching(stationsSnapshot, filterSnapshot, StationFacets.Dimension.GENRE),
+                stats.allCounts[StationFacets.Dimension.GENRE] ?: 0,
                 { DisplayLabels.genre(it) }
             )
         )
@@ -229,7 +236,7 @@ class SourcesFragment : Fragment() {
                 facets.statuses,
                 filterSnapshot.status,
                 getString(R.string.filter_all_status),
-                StationFacets.countMatching(stationsSnapshot, filterSnapshot, StationFacets.Dimension.STATUS),
+                stats.allCounts[StationFacets.Dimension.STATUS] ?: 0,
                 { statusLabel(it) }
             )
         )
@@ -240,7 +247,7 @@ class SourcesFragment : Fragment() {
                 facets.providers,
                 filterSnapshot.provider,
                 getString(R.string.filter_all_provider),
-                StationFacets.countMatching(stationsSnapshot, filterSnapshot, StationFacets.Dimension.PROVIDER),
+                stats.allCounts[StationFacets.Dimension.PROVIDER] ?: 0,
                 { DisplayLabels.provider(it) }
             )
         )
@@ -351,7 +358,7 @@ class SourcesFragment : Fragment() {
             }
             R.id.action_check_all -> {
                 // 只检测当前筛选结果，避免用户筛选后仍检测全部
-                viewModel.checkAll(viewModel.filtered.value)
+                viewModel.checkAll(viewModel.computation.value.filtered)
                 true
             }
             R.id.action_site_update -> {

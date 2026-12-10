@@ -79,7 +79,7 @@ class StationFilterTest {
         val facets = StationFacets.build(stations, filter)
         val china = facets.countries.first { it.value == "中国" }
         assertEquals(2, china.count)
-        val news = facets.genres.first { it.value == "新闻" }
+        val news = facets.genres.first { it.value == "news" }
         assertEquals(2, news.count)
 
         val selectedZero = StationFacets.build(stations, StationFilter(country = "不存在"))
@@ -91,9 +91,9 @@ class StationFilterTest {
     fun facets_changeWithOtherFilters() {
         // 选中“英国”后，音乐/爵士在当前结果中为 0，应从下拉选项中消失
         val facets = StationFacets.build(stations, StationFilter(country = "英国"))
-        assertEquals(null, facets.genres.firstOrNull { it.value == "音乐" })
-        assertEquals(null, facets.genres.firstOrNull { it.value == "爵士" })
-        val news = facets.genres.first { it.value == "新闻" }
+        assertEquals(null, facets.genres.firstOrNull { it.value == "music" })
+        assertEquals(null, facets.genres.firstOrNull { it.value == "jazz" })
+        val news = facets.genres.first { it.value == "news" }
         assertEquals(1, news.count)
         // 地区维度忽略自身筛选，仍展示其它可选地区及计数
         val china = facets.countries.first { it.value == "中国" }

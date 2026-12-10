@@ -1,6 +1,10 @@
 package com.radio.xiaomiapp.ui.schedule
 
+import android.app.AlarmManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -26,15 +31,23 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务列表页
- * 版本：0.1.2
+ * 版本：0.1.3
  */
 class ScheduleFragment : Fragment() {
+
+    private enum class AlarmState { GRANTED, DENIED, UNKNOWN }
 
     private var _binding: FragmentScheduleBinding? = null
     private val binding get() = _binding!!
 
     private lateinit var viewModel: ScheduleViewModel
     private lateinit var adapter: ScheduleCardAdapter
+
+    private val alarmPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            updateAlarmTip()
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentScheduleBinding.inflate(inflater, container, false)
@@ -54,19 +67,27 @@ class ScheduleFragment : Fragment() {
         binding.recyclerSchedule.adapter = adapter
         binding.fabAddTask.setOnClickListener { openEditor(null, null) }
 
-        val scheduler = (requireActivity().application as RadioApplication).scheduleScheduler
-        binding.tvAlarmTip.setOnClickListener {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching {
-                    startActivity(
-                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-                            .setData(Uri.parse("package:${requireContext().packageName}"))
-                    )
-                }
-            }
-        }
+        binding.tvAlarmTip.setOnClickListener { showAlarmPermissionDialog() }
 
+        updateAlarmTip()
         observe()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            ContextCompat.registerReceiver(
+                requireContext(),
+                alarmPermissionReceiver,
+                IntentFilter(AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
+    }
+
+    override fun onStop() {
+        runCatching { requireContext().unregisterReceiver(alarmPermissionReceiver) }
+        super.onStop()
     }
 
     override fun onResume() {
@@ -75,10 +96,75 @@ class ScheduleFragment : Fragment() {
         updateAlarmTip()
     }
 
+    private fun alarmState(): AlarmState {
+        return try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) AlarmState.GRANTED
+            else {
+                val scheduler = (requireActivity().application as RadioApplication).scheduleScheduler
+                if (scheduler.canScheduleExact()) AlarmState.GRANTED else AlarmState.DENIED
+            }
+        } catch (e: Exception) {
+            AlarmState.UNKNOWN
+        }
+    }
+
+    /** 区分“确实未授权”和“系统接口读取失败”，并允许手动重新检查 */
     private fun updateAlarmTip() {
         if (_binding == null) return
-        val scheduler = (requireActivity().application as RadioApplication).scheduleScheduler
-        binding.tvAlarmTip.visibility = if (scheduler.canScheduleExact()) View.GONE else View.VISIBLE
+        when (val state = alarmState()) {
+            AlarmState.GRANTED -> binding.tvAlarmTip.visibility = View.GONE
+            AlarmState.DENIED -> {
+                binding.tvAlarmTip.visibility = View.VISIBLE
+                binding.tvAlarmTip.text = "未授予精确闹钟权限，定时可能延迟。点此授权/重试"
+            }
+            AlarmState.UNKNOWN -> {
+                binding.tvAlarmTip.visibility = View.VISIBLE
+                binding.tvAlarmTip.text = "无法读取精确闹钟权限状态（系统接口异常）。点此重新检查"
+            }
+        }
+    }
+
+    private fun showAlarmPermissionDialog() {
+        val state = alarmState()
+        val message = when (state) {
+            AlarmState.GRANTED -> "已授予精确闹钟权限，定时任务可准时触发。"
+            AlarmState.DENIED -> "系统未授予“闹钟和提醒”权限，定时可能延迟或被系统限制。请到系统设置中允许后返回本页。"
+            AlarmState.UNKNOWN -> "系统接口未能返回权限状态（可能是系统限制或服务异常），这不代表一定未授权。可重新检查或到系统设置确认。"
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("定时可靠性")
+            .setMessage(message)
+            .setPositiveButton("去系统设置") { _, _ -> openAlarmSettings() }
+            .setNeutralButton("重新检查") { _, _ ->
+                updateAlarmTip()
+                val text = when (alarmState()) {
+                    AlarmState.GRANTED -> "已授予精确闹钟权限"
+                    AlarmState.DENIED -> "仍未授予精确闹钟权限"
+                    AlarmState.UNKNOWN -> "仍无法读取权限状态"
+                }
+                Toast.makeText(requireContext(), text, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.common_cancel, null)
+            .show()
+    }
+
+    private fun openAlarmSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    .setData(Uri.parse("package:${requireContext().packageName}"))
+            )
+        }.onFailure {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${requireContext().packageName}")
+                    )
+                )
+            }
+        }
     }
 
     private fun observe() {

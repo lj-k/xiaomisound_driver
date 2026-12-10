@@ -18,7 +18,7 @@ import com.radio.xiaomiapp.data.entity.RadioStation
 
 /**
  * 电台列表适配器
- * 版本：0.1.2
+ * 版本：0.1.3
  */
 class StationAdapter(
     var pickMode: Boolean,
@@ -83,10 +83,12 @@ class StationAdapter(
 
         private fun buildMeta(station: RadioStation): String {
             val parts = mutableListOf<String>()
-            station.country?.takeIf { it.isNotBlank() }?.let { parts += it }
+            DisplayLabels.country(station.country)
+                .takeIf { it.isNotBlank() }?.let { parts += it }
             DisplayLabels.stationLanguage(station.language)
                 .takeIf { it.isNotBlank() }?.let { parts += it }
-            station.category?.takeIf { it.isNotBlank() }?.let { parts += DisplayLabels.genre(it) }
+            DisplayLabels.stationGenre(station)
+                .takeIf { it.isNotBlank() }?.let { parts += it }
             if (parts.isEmpty()) {
                 station.codec?.let { parts += it }
                 if (station.bitrate > 0) parts += "${station.bitrate}kbps"

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.util.StationFacets
 import com.radio.xiaomiapp.core.util.StationFilter
 import com.radio.xiaomiapp.core.util.StationFilterEngine
 import com.radio.xiaomiapp.data.entity.RadioStation
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -29,7 +31,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 电台源 ViewModel
- * 版本：0.1.2
+ * 版本：0.1.3
  */
 class SourcesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -52,9 +54,21 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
     private val _filter = MutableStateFlow(StationFilter())
     val filter: StateFlow<StationFilter> = _filter.asStateFlow()
 
-    val filtered: StateFlow<List<RadioStation>> = combine(allStations, _filter) { list, filter ->
-        StationFilterEngine.apply(list, filter)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /**
+     * 列表与五维分面一次计算，并放到 Default 线程：
+     * 4481 条数据时避免主线程重复拆分标签造成卡顿与计数滞后。
+     */
+    val computation: StateFlow<StationFilterEngine.Computation> =
+        combine(allStations, _filter) { list, filter -> StationFilterEngine.compute(list, filter) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                StationFilterEngine.Computation(
+                    emptyList(),
+                    StationFacets.buildStats(emptyList(), StationFilter())
+                )
+            )
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -243,32 +257,36 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
                 .build()
+            val okIds = java.util.Collections.synchronizedList(mutableListOf<Long>())
+            val failIds = java.util.Collections.synchronizedList(mutableListOf<Long>())
             var done = 0
-            var connectable = 0
-            var unconnectable = 0
-            _checkProgress.value = 0 to stations.size
+            val total = stations.size
+            // 批量置为检测中：一次写库、一次 UI 刷新
+            repository.setConnectionStatusBatch(stations.map { it.id }, RadioStation.STATUS_DETECTING)
+            _checkProgress.value = 0 to total
             kotlinx.coroutines.coroutineScope {
                 stations.forEach { station ->
-                    repository.setConnectionStatus(station.id, RadioStation.STATUS_DETECTING)
                     launch {
                         semaphore.withPermit {
                             val ok = checkUrl(client, station.streamUrl)
-                            repository.setConnectionStatus(
-                                station.id,
-                                if (ok) RadioStation.STATUS_CONNECTABLE else RadioStation.STATUS_UNCONNECTABLE
-                            )
+                            if (ok) okIds.add(station.id) else failIds.add(station.id)
                             synchronized(this@SourcesViewModel) {
-                                if (ok) connectable++ else unconnectable++
                                 done++
-                                _checkProgress.value = done to stations.size
+                                // 节流进度回调，避免 4481 次主线程刷新
+                                if (done % 16 == 0 || done == total) {
+                                    _checkProgress.value = done to total
+                                }
                             }
                         }
                     }
                 }
             }
+            // 结果分组批量落库：两次写库而不是 4481 次
+            repository.setConnectionStatusBatch(okIds.toList(), RadioStation.STATUS_CONNECTABLE)
+            repository.setConnectionStatusBatch(failIds.toList(), RadioStation.STATUS_UNCONNECTABLE)
             _checkProgress.value = null
-            _message.value = "检测完成：可连接 $connectable，无法连接 $unconnectable"
-            AppLog.i("SourcesViewModel", "批量检测完成：$connectable/$unconnectable")
+            _message.value = "检测完成：可连接 ${okIds.size}，无法连接 ${failIds.size}"
+            AppLog.i("SourcesViewModel", "批量检测完成：${okIds.size}/${failIds.size}")
         }
     }
 
