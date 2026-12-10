@@ -345,6 +345,10 @@ class PlaybackService : Service() {
                     }
                 } else {
                     if (device != null) {
+                        AppLog.w(
+                            TAG,
+                            "设备 ${device.name}(${device.ipAddress}) 缺少 DLNA 控制地址，回退手机播放"
+                        )
                         PlayerStateHolder.update { it.copy(error = "该设备未提供 DLNA 控制地址，已使用手机播放") }
                     }
                     playLocal(station, resolvedUrl)

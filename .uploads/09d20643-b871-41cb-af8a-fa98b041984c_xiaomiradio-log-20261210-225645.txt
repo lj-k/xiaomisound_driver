@@ -1,0 +1,193 @@
+XiaomiRadio 日志导出
+时间：2026-12-10 22:56:45
+版本：0.1.4 (104)
+设备：Xiaomi 23078RKD5C / Android 16 (API 36)
+----------------------------------------
+12-10 22:43:55.636 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=600
+12-10 22:44:07.196 D/MainActivity: 切换标签: PLAYER
+12-10 22:44:09.192 D/MainActivity: 切换标签: SCHEDULE
+12-10 22:44:10.731 D/MainActivity: 切换标签: PLAYER
+12-10 22:44:11.635 D/MainActivity: 切换标签: SOURCES
+12-10 22:44:14.029 D/MainActivity: 切换标签: PLAYER
+12-10 22:44:14.042 I/MainActivity: 播放电台 CNR-14 香港之声，设备=本地
+12-10 22:44:14.078 I/LocalRelay: 中继服务已停止
+12-10 22:44:14.094 I/PlaybackService: 播放 CNR-14 香港之声 mode=local
+12-10 22:44:14.104 I/LocalRelay: 中继服务已停止
+12-10 22:44:20.766 W/DirectoryParsers: Icecast 读取提前结束：timeout
+12-10 22:44:22.251 I/DirectoryParsers: Icecast 读取 802675 字节，解析 300 条
+12-10 22:44:23.783 I/AutoUpdate: 自动更新完成，新增 259 个电台
+12-10 22:44:24.869 I/SpeakerDiscovery: 开始扫描局域网，本机IP=192.168.110.197
+12-10 22:44:24.889 D/SpeakerDiscovery: mDNS 开始: _miio._udp.
+12-10 22:44:25.430 D/SsdpDiscovery: 已发送 M-SEARCH 轮次 #1
+12-10 22:44:25.979 D/SsdpDiscovery: 已发送 M-SEARCH 轮次 #2
+12-10 22:44:26.095 D/SpeakerDiscovery: mDNS 结束: _miio._udp.
+12-10 22:44:26.097 D/SpeakerDiscovery: mDNS 开始: _miot._udp.
+12-10 22:44:26.999 D/SpeakerDiscovery: mDNS 结束: _miot._udp.
+12-10 22:44:27.000 D/SpeakerDiscovery: mDNS 开始: _airplay._tcp.
+12-10 22:44:27.213 D/SpeakerDiscovery: 已发送 MiIO 握手，目标 255 个
+12-10 22:44:28.213 D/SpeakerDiscovery: mDNS 结束: _airplay._tcp.
+12-10 22:44:28.218 D/SpeakerDiscovery: mDNS 开始: _raop._tcp.
+12-10 22:44:29.114 D/SpeakerDiscovery: mDNS 结束: _raop._tcp.
+12-10 22:44:31.601 I/SpeakerDiscovery: 扫描结束，共 3 台设备，取消=false
+12-10 22:44:34.112 I/SpeakerDiscovery: 开始扫描局域网，本机IP=192.168.110.197
+12-10 22:44:34.140 D/SpeakerDiscovery: mDNS 开始: _miio._udp.
+12-10 22:44:34.674 D/SsdpDiscovery: 已发送 M-SEARCH 轮次 #1
+12-10 22:44:35.224 D/SsdpDiscovery: 已发送 M-SEARCH 轮次 #2
+12-10 22:44:35.338 D/SpeakerDiscovery: mDNS 结束: _miio._udp.
+12-10 22:44:35.340 D/SpeakerDiscovery: mDNS 开始: _miot._udp.
+12-10 22:44:36.241 D/SpeakerDiscovery: mDNS 结束: _miot._udp.
+12-10 22:44:36.243 D/SpeakerDiscovery: mDNS 开始: _airplay._tcp.
+12-10 22:44:36.466 D/SpeakerDiscovery: 已发送 MiIO 握手，目标 255 个
+12-10 22:44:37.448 D/SpeakerDiscovery: mDNS 结束: _airplay._tcp.
+12-10 22:44:37.450 D/SpeakerDiscovery: mDNS 开始: _raop._tcp.
+12-10 22:44:38.352 D/SpeakerDiscovery: mDNS 结束: _raop._tcp.
+12-10 22:44:40.851 I/SpeakerDiscovery: 扫描结束，共 3 台设备，取消=false
+12-10 22:44:51.405 D/MainActivity: 切换标签: SOURCES
+12-10 22:44:54.718 D/MainActivity: 切换标签: SOURCES
+12-10 22:44:56.966 D/MainActivity: 切换标签: PLAYER
+12-10 22:45:08.727 D/MainActivity: 切换标签: SOURCES
+12-10 22:45:20.624 D/MainActivity: 切换标签: PLAYER
+12-10 22:45:28.742 D/MainActivity: 切换标签: SOURCES
+12-10 22:45:34.809 D/MainActivity: 切换标签: PLAYER
+12-10 22:45:42.172 D/MainActivity: 切换标签: SOURCES
+12-10 22:46:29.889 D/ImageLoader: 加载图标失败: failed to connect to ici.radio-canada.ca/199.16.158.9 (port 443) from /192.168.110.197 (port 48752) after 3000ms
+12-10 22:46:30.379 D/ImageLoader: 加载图标失败: Connection reset
+12-10 22:46:32.863 D/ImageLoader: 加载图标失败: failed to connect to 101smoothjazz.com/208.109.75.99 (port 80) from /192.168.110.197 (port 50652) after 3000ms
+12-10 22:46:33.407 D/ImageLoader: 加载图标失败: failed to connect to i.iheart.com/103.252.115.53 (port 443) from /192.168.110.197 (port 43422) after 3000ms
+12-10 22:46:34.863 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=500
+12-10 22:46:34.925 I/SourcesViewModel: 站点 radio_browser: 获取 500 个电台，新增 48
+12-10 22:46:37.124 D/ImageLoader: 加载图标失败: failed to connect to zeno.fm/162.125.80.6 (port 443) from /192.168.110.197 (port 50894) after 3000ms
+12-10 22:46:38.323 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=200
+12-10 22:46:39.244 D/ImageLoader: 加载图标失败: failed to connect to zeno.fm/162.125.80.6 (port 443) from /192.168.110.197 (port 50906) after 3000ms
+12-10 22:46:40.238 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=80
+12-10 22:46:45.824 D/ImageLoader: 加载图标失败: failed to connect to radiosindia.com/103.212.121.53 (port 443) from /192.168.110.197 (port 60826) after 3000ms
+12-10 22:46:46.887 D/MainActivity: 切换标签: PLAYER
+12-10 22:46:47.334 W/RadioBrowserApi: Radio Browser 失败 host=de1.api.radio-browser.info: timeout
+12-10 22:46:47.946 D/ImageLoader: 加载图标失败: failed to connect to encrypted-tbn0.gstatic.com/173.194.202.113 (port 443) from /192.168.110.197 (port 53530) after 3000ms
+12-10 22:46:48.322 D/MainActivity: 切换标签: SCHEDULE
+12-10 22:46:48.867 D/ImageLoader: 加载图标失败: failed to connect to cdn.mytuner.mobi/128.242.245.93 (port 443) from /192.168.110.197 (port 47312) after 3000ms
+12-10 22:46:49.401 D/MainActivity: 切换标签: SOURCES
+12-10 22:46:50.326 W/RadioBrowserApi: Radio Browser 失败 host=de1.api.radio-browser.info: timeout
+12-10 22:46:50.831 D/ImageLoader: 加载图标失败: timeout
+12-10 22:46:50.996 D/ImageLoader: 加载图标失败: failed to connect to static2.mytuner.mobi/157.240.15.8 (port 443) from /192.168.110.197 (port 48170) after 3000ms
+12-10 22:46:52.241 W/RadioBrowserApi: Radio Browser 失败 host=de1.api.radio-browser.info: timeout
+12-10 22:46:53.308 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=120
+12-10 22:46:54.008 D/ImageLoader: 加载图标失败: failed to connect to static2.mytuner.mobi/157.240.15.8 (port 443) from /192.168.110.197 (port 46454) after 3000ms
+12-10 22:46:54.260 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=80
+12-10 22:46:56.372 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=80
+12-10 22:46:57.378 D/ImageLoader: 加载图标失败: failed to connect to i.iheart.com/103.252.115.53 (port 443) from /192.168.110.197 (port 53412) after 3000ms
+12-10 22:46:57.607 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=60
+12-10 22:46:57.644 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=600
+12-10 22:46:59.428 W/RadioBrowserApi: Radio Browser 失败 host=de2.api.radio-browser.info: timeout
+12-10 22:47:00.793 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=150
+12-10 22:47:02.371 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=60
+12-10 22:47:02.603 D/ImageLoader: 加载图标失败: failed to connect to static2.mytuner.mobi/157.240.15.8 (port 443) from /192.168.110.197 (port 41464) after 3000ms
+12-10 22:47:03.609 D/ImageLoader: 加载图标失败: failed to connect to cdn.mytuner.mobi/128.242.245.93 (port 443) from /192.168.110.197 (port 51832) after 3000ms
+12-10 22:47:05.922 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=150
+12-10 22:47:06.927 D/ImageLoader: 加载图标失败: failed to connect to encrypted-tbn0.gstatic.com/173.194.202.113 (port 443) from /192.168.110.197 (port 50452) after 3000ms
+12-10 22:47:07.692 I/RadioBrowserApi: Radio Browser 搜索成功 host=all.api.radio-browser.info count=80
+12-10 22:47:08.116 D/ImageLoader: 加载图标失败: failed to connect to radiosindia.com/103.212.121.53 (port 443) from /192.168.110.197 (port 60160) after 3000ms
+12-10 22:47:09.139 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=60
+12-10 22:47:10.556 I/RadioBrowserApi: Radio Browser 搜索成功 host=de2.api.radio-browser.info count=60
+12-10 22:47:11.755 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=60
+12-10 22:47:11.954 I/SourcesViewModel: 站点 radio_browser_global: 获取 1146 个全球/多语言电台，新增 160
+12-10 22:47:17.365 D/ImageLoader: 加载图标失败: failed to connect to encrypted-tbn0.gstatic.com/173.194.202.113 (port 443) from /192.168.110.197 (port 58868) after 3000ms
+12-10 22:47:20.738 D/ImageLoader: 加载图标失败: timeout
+12-10 22:47:24.991 D/MainActivity: 切换标签: PLAYER
+12-10 22:47:25.004 I/MainActivity: 播放电台 济南音乐广播，设备=本地
+12-10 22:47:25.045 I/LocalRelay: 中继服务已停止
+12-10 22:47:25.065 I/PlaybackService: 播放 济南音乐广播 mode=local
+12-10 22:47:25.073 I/LocalRelay: 中继服务已停止
+12-10 22:47:27.723 D/MainActivity: 切换标签: SOURCES
+12-10 22:47:28.330 D/ImageLoader: 加载图标失败: failed to connect to encrypted-tbn0.gstatic.com/173.194.202.113 (port 443) from /192.168.110.197 (port 41362) after 3000ms
+12-10 22:47:28.979 D/MainActivity: 切换标签: PLAYER
+12-10 22:47:30.891 D/MainActivity: 切换标签: SOURCES
+12-10 22:47:31.631 D/MainActivity: 切换标签: PLAYER
+12-10 22:47:31.649 I/MainActivity: 播放电台 济南新闻综合广播，设备=本地
+12-10 22:47:31.671 I/LocalRelay: 中继服务已停止
+12-10 22:47:31.692 I/PlaybackService: 播放 济南新闻综合广播 mode=local
+12-10 22:47:31.707 I/LocalRelay: 中继服务已停止
+12-10 22:47:33.963 D/MainActivity: 切换标签: SOURCES
+12-10 22:47:34.293 D/ImageLoader: 加载图标失败: timeout
+12-10 22:47:36.960 W/DirectoryParsers: Icecast 读取提前结束：timeout
+12-10 22:47:38.081 I/DirectoryParsers: Icecast 读取 577449 字节，解析 242 条
+12-10 22:47:38.123 I/SourcesViewModel: 站点 icecast: 流式获取 242 个电台，新增 0
+12-10 22:47:40.413 I/SourcesViewModel: 站点 somafm: 获取 51 个频道，新增 0
+12-10 22:47:44.093 D/MainActivity: 切换标签: PLAYER
+12-10 22:47:45.848 D/MainActivity: 切换标签: SOURCES
+12-10 22:47:48.853 D/MainActivity: 切换标签: PLAYER
+12-10 22:47:48.884 I/MainActivity: 播放电台 济南音乐广播，设备=本地
+12-10 22:47:48.908 I/LocalRelay: 中继服务已停止
+12-10 22:47:48.925 I/PlaybackService: 播放 济南音乐广播 mode=local
+12-10 22:47:48.933 I/LocalRelay: 中继服务已停止
+12-10 22:47:50.508 D/MainActivity: 切换标签: SOURCES
+12-10 22:47:52.273 D/MainActivity: 切换标签: SCHEDULE
+12-10 22:47:53.185 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=300
+12-10 22:47:53.234 I/SourcesViewModel: 站点 wangroyal: 获取 300 个华语电台，新增 0
+12-10 22:47:59.249 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=300
+12-10 22:47:59.296 I/SourcesViewModel: 站点 pudone: 获取 300 个全球热门电台，新增 0
+12-10 22:48:00.102 I/SourcesViewModel: 站点 radiobunny: 获取 2135 个电台，新增 1607
+12-10 22:48:01.264 D/MainActivity: 切换标签: SOURCES
+12-10 22:48:01.854 D/ImageLoader: 加载图标失败: Unable to resolve host "jnradio.ijntv.cn": No address associated with hostname
+12-10 22:48:15.619 D/MainActivity: 切换标签: PLAYER
+12-10 22:48:15.641 I/MainActivity: 播放电台 济南交通广播，设备=本地
+12-10 22:48:15.679 I/LocalRelay: 中继服务已停止
+12-10 22:48:15.704 I/PlaybackService: 播放 济南交通广播 mode=local
+12-10 22:48:15.715 I/LocalRelay: 中继服务已停止
+12-10 22:48:18.987 D/MainActivity: 切换标签: SOURCES
+12-10 22:48:23.406 D/MainActivity: 切换标签: PLAYER
+12-10 22:48:24.796 D/MainActivity: 切换标签: SOURCES
+12-10 22:48:28.740 D/MainActivity: 切换标签: PLAYER
+12-10 22:48:28.771 I/MainActivity: 播放电台 济南文艺广播，设备=本地
+12-10 22:48:28.794 I/LocalRelay: 中继服务已停止
+12-10 22:48:28.814 I/PlaybackService: 播放 济南文艺广播 mode=local
+12-10 22:48:28.826 I/LocalRelay: 中继服务已停止
+12-10 22:48:35.686 I/SourcesViewModel: 站点 fm365: 获取 1060 个电台，新增 1018
+12-10 22:48:40.222 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=300
+12-10 22:48:40.302 I/SourcesViewModel: 站点 aifm: aifm 未提供可解析的公开数据（/api 受 robots 限制），本条回退 Radio Browser 中文源 300 条，不计入 aifm 验收，新增 0
+12-10 22:48:59.017 D/MainActivity: 切换标签: SOURCES
+12-10 22:49:07.231 D/ImageLoader: 加载图标失败: timeout
+12-10 22:49:07.693 D/ImageLoader: 加载图标失败: timeout
+12-10 22:49:08.439 D/ImageLoader: 加载图标失败: timeout
+12-10 22:49:11.912 D/ImageLoader: 加载图标失败: timeout
+12-10 22:49:12.233 D/ImageLoader: 加载图标失败: timeout
+12-10 22:49:12.696 D/ImageLoader: 加载图标失败: timeout
+12-10 22:49:19.746 D/ImageLoader: 加载图标失败: timeout
+12-10 22:54:49.350 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=500
+12-10 22:54:49.456 I/SourcesViewModel: 站点 radio_browser: 获取 500 个电台，新增 0
+12-10 22:54:50.602 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=60
+12-10 22:54:50.916 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=120
+12-10 22:54:51.310 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=600
+12-10 22:54:51.535 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=60
+12-10 22:54:51.542 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=200
+12-10 22:54:51.686 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=80
+12-10 22:54:51.697 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=80
+12-10 22:54:52.176 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=60
+12-10 22:54:52.176 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=80
+12-10 22:54:52.462 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=60
+12-10 22:54:52.464 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=150
+12-10 22:54:52.540 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=60
+12-10 22:54:53.148 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=80
+12-10 22:54:53.153 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=150
+12-10 22:54:53.314 I/SourcesViewModel: 站点 radio_browser_global: 获取 1146 个全球/多语言电台，新增 0
+12-10 22:55:00.496 I/DatabaseExporter: 导出数据库 4681 条，path=下载/XiaomiSoundDriver/xiaomiradio-export-20261210-225459.db
+12-10 22:55:08.511 D/MainActivity: 切换标签: PLAYER
+12-10 22:55:08.524 I/MainActivity: 播放电台 # 100 GREATEST HEAVY METAL，设备=本地
+12-10 22:55:08.551 I/LocalRelay: 中继服务已停止
+12-10 22:55:08.569 I/PlaybackService: 播放 # 100 GREATEST HEAVY METAL mode=local
+12-10 22:55:08.577 I/LocalRelay: 中继服务已停止
+12-10 22:55:10.838 D/MainActivity: 切换标签: SCHEDULE
+12-10 22:55:11.935 D/MainActivity: 切换标签: PLAYER
+12-10 22:55:18.317 W/DirectoryParsers: Icecast 读取提前结束：timeout
+12-10 22:55:19.520 I/DirectoryParsers: Icecast 读取 704371 字节，解析 300 条
+12-10 22:55:19.579 I/SourcesViewModel: 站点 icecast: 流式获取 300 个电台，新增 31
+12-10 22:55:21.020 I/SourcesViewModel: 站点 somafm: 获取 51 个频道，新增 0
+12-10 22:55:22.507 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=300
+12-10 22:55:22.598 I/SourcesViewModel: 站点 wangroyal: 获取 300 个华语电台，新增 0
+12-10 22:55:24.384 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=300
+12-10 22:55:24.499 I/SourcesViewModel: 站点 pudone: 获取 300 个全球热门电台，新增 0
+12-10 22:55:25.328 I/SourcesViewModel: 站点 radiobunny: 获取 2135 个电台，新增 0
+12-10 22:55:54.454 I/SourcesViewModel: 站点 fm365: 获取 1060 个电台，新增 0
+12-10 22:55:56.076 I/RadioBrowserApi: Radio Browser 搜索成功 host=de1.api.radio-browser.info count=300
+12-10 22:55:56.143 I/SourcesViewModel: 站点 aifm: aifm 未提供可解析的公开数据（/api 受 robots 限制），本条回退 Radio Browser 中文源 300 条，不计入 aifm 验收，新增 0
+12-10 22:56:36.790 D/MainActivity: 切换标签: SOURCES

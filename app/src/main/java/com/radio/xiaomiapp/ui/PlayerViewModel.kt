@@ -117,6 +117,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun saveDiscovered(device: SpeakerDiscovery.DiscoveredSpeaker) {
         viewModelScope.launch(Dispatchers.IO) {
             speakerRepository.saveDiscovered(device)
+            AppLog.i(
+                "PlayerViewModel",
+                "保存扫描设备 ${device.name}@${device.ip} canCast=${device.canCast} channels=${device.channelText}"
+            )
             _message.value = "已保存 ${device.name}"
         }
     }
@@ -146,6 +150,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val devices = report?.devices.orEmpty()
                 _discovered.value = devices
+                AppLog.i(
+                    "PlayerViewModel",
+                    "扫描完成 ${devices.size} 台：" + devices.joinToString("; ") {
+                        "${it.name}@${it.ip}[${it.channelText}] canCast=${it.canCast} xiaomi=${it.isLikelyXiaomi}"
+                    }
+                )
                 val errors = report?.errors.orEmpty()
                 if (report == null || !report.wifiConnected) {
                     _message.value = "请先连接 WiFi"

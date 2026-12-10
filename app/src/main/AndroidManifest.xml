@@ -55,7 +55,7 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="adjustNothing"
             android:theme="@style/Theme.XiaomiRadio">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

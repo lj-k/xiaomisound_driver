@@ -184,10 +184,9 @@ class MainActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            // 横屏挖孔避让；键盘弹出时整体上移，避免遮挡搜索列表与底栏
-            binding.root.updatePadding(left = cutout.left, right = cutout.right, bottom = ime.bottom)
+            // 键盘不参与布局：底栏/内容不因 IME 上移，避免搜索时三个标签跳动
+            binding.root.updatePadding(left = cutout.left, right = cutout.right)
             // Insets 加在 AppBarLayout 上，避免压缩 Toolbar 内部标题高度
             binding.appBar.updatePadding(top = bars.top)
             binding.bottomNavigation.updatePadding(bottom = bars.bottom)

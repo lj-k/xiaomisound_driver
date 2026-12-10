@@ -54,7 +54,15 @@ class DevicesActivity : AppCompatActivity() {
                     val discovered = viewModel.discovered.value.firstOrNull { it.ip == device.ipAddress }
                     if (discovered != null) {
                         viewModel.saveDiscovered(discovered)
-                        Toast.makeText(this, getString(R.string.devices_saved, device.name), Toast.LENGTH_SHORT).show()
+                        if (!discovered.canCast) {
+                            Toast.makeText(
+                                this,
+                                "已记录该设备，但未发现 DLNA 控制地址，无法由音箱播放",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            Toast.makeText(this, getString(R.string.devices_saved, device.name), Toast.LENGTH_SHORT).show()
+                        }
                     }
                 } else {
                     viewModel.setDefaultDevice(device)
@@ -85,7 +93,8 @@ class DevicesActivity : AppCompatActivity() {
                     ) { saved, discovered ->
                         val savedIps = saved.map { it.ipAddress }.toSet()
                         val unsaved = discovered
-                            .filter { it.isLikelyXiaomi && it.ip !in savedIps }
+                            // 扫描到的设备全部展示，避免“扫到 3 个只显示 1 个”
+                            .filter { it.ip !in savedIps }
                             .mapIndexed { index, item ->
                                 com.radio.xiaomiapp.data.entity.SpeakerDevice(
                                     id = -(index + 1).toLong(),

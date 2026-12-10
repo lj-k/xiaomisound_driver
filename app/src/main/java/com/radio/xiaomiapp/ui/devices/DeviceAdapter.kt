@@ -43,7 +43,8 @@ class DeviceAdapter(
                 append(device.ipAddress)
                 device.model?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
                 if (device.discoveredBy == "scan") {
-                    append(" · 扫描发现，点击保存")
+                    append(" · 扫描发现")
+                    append(if (device.canCast) "，点击保存" else "，无DLNA控制地址")
                 } else {
                     append(" · ").append(if (device.canCast) "DLNA" else "无DLNA")
                 }

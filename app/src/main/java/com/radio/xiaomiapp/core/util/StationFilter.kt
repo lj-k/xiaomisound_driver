@@ -229,11 +229,8 @@ object StationFilterEngine {
         val compiled = StationFacets.compile(filter)
         return stations.asSequence()
             .filter { StationFacets.matches(it, compiled, null, StationFacets.tokensOf(it)) }
-            .sortedWith(
-                compareByDescending<RadioStation> { it.isFavorite }
-                    .thenByDescending { it.lastPlayedAt ?: 0L }
-                    .thenBy { it.name.lowercase() }
-            )
+            // 取消收藏优先/最近播放等动态排序，固定按名称排序
+            .sortedBy { it.name.lowercase() }
             .toList()
     }
 
