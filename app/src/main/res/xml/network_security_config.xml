@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 网络电台大量使用明文 HTTP 流，必须放行；HTTPS 仍优先 -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

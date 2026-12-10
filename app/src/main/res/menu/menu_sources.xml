@@ -1,16 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android">
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
-        android:id="@+id/action_fetch_popular"
-        android:icon="@android:drawable/ic_popup_sync"
-        android:title="@string/fetch_popular"
-        android:showAsAction="ifRoom" />
-
+        android:id="@+id/action_fetch_online"
+        android:title="@string/action_fetch_online"
+        app:showAsAction="never" />
     <item
         android:id="@+id/action_check_all"
-        android:icon="@android:drawable/ic_menu_compass"
-        android:title="@string/sources_check_connection"
-        android:showAsAction="ifRoom" />
-
+        android:title="@string/action_check_all"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_site_update"
+        android:title="@string/action_site_update"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_add_schedule"
+        android:title="@string/action_add_schedule"
+        app:showAsAction="never" />
 </menu>

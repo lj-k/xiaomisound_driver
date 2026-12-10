@@ -4,27 +4,24 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.radio.xiaomiapp.RadioApplication
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.radio.xiaomiapp.core.log.AppLog
 
 /**
- * 开机自启动广播接收器
- * version: 0.0.1
+ * 开机 / 时间变更 / 应用升级后恢复定时任务
+ * 版本：0.1.0
  */
 class BootReceiver : BroadcastReceiver() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            val app = context.applicationContext as RadioApplication
-            val scheduler = ScheduleScheduler(context)
-
-            scope.launch {
-                // 重新调度所有启用的定时任务
-                scheduler.rescheduleAll(app.scheduleTaskRepository)
+        val action = intent.action ?: return
+        AppLog.i("BootReceiver", "收到广播: $action")
+        when (action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                val app = context.applicationContext as RadioApplication
+                app.scheduleScheduler.rescheduleAllAsync()
             }
         }
     }

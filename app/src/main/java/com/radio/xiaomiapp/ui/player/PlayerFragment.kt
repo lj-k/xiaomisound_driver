@@ -5,157 +5,216 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.SeekBar
-import android.widget.TextView
+import android.widget.Toast
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
-import com.radio.xiaomiapp.ui.PlaybackState
+import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
+import com.radio.xiaomiapp.player.PlayerStateHolder
+import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.PlayerViewModel
-import kotlinx.coroutines.flow.collectLatest
+import com.radio.xiaomiapp.ui.devices.DevicesActivity
 import kotlinx.coroutines.launch
 
 /**
- * 播放器 Fragment
- * version: 0.0.1
+ * 播放器页
+ * 版本：0.1.0
  */
 class PlayerFragment : Fragment() {
 
+    private var _binding: FragmentPlayerBinding? = null
+    private val binding get() = _binding!!
+
     private lateinit var viewModel: PlayerViewModel
+    private var adjustingVolume = false
 
-    private lateinit var tvStationName: TextView
-    private lateinit var tvStatus: TextView
-    private lateinit var btnPlayPause: MaterialButton
-    private lateinit var btnStop: MaterialButton
-    private lateinit var btnSelectSource: MaterialButton
-    private lateinit var btnSelectDevice: MaterialButton
-    private lateinit var btnScanSpeakers: MaterialButton
-    private lateinit var tvDeviceName: TextView
-    private lateinit var volumeSeek: SeekBar
-
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View? {
-        return inflater.inflate(R.layout.fragment_player, container, false)
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        _binding = FragmentPlayerBinding.inflate(inflater, container, false)
+        return binding.root
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
         viewModel = ViewModelProvider(requireActivity())[PlayerViewModel::class.java]
-
-        bindViews(view)
         setupListeners()
-        observeData()
-    }
-
-    private fun bindViews(view: View) {
-        tvStationName = view.findViewById(R.id.tv_station_name)
-        tvStatus = view.findViewById(R.id.tv_status)
-        btnPlayPause = view.findViewById(R.id.btn_play_pause)
-        btnStop = view.findViewById(R.id.btn_stop)
-        btnSelectSource = view.findViewById(R.id.btn_select_source)
-        btnSelectDevice = view.findViewById(R.id.btn_select_device)
-        btnScanSpeakers = view.findViewById(R.id.btn_scan_speakers)
-        tvDeviceName = view.findViewById(R.id.tv_device_name)
-        volumeSeek = view.findViewById(R.id.seek_volume)
+        observe()
     }
 
     private fun setupListeners() {
-        btnPlayPause.setOnClickListener { viewModel.togglePlayPause() }
-        btnStop.setOnClickListener { viewModel.stop() }
-        btnSelectSource.setOnClickListener { showSourceSelector() }
-        btnSelectDevice.setOnClickListener { showDeviceSelector() }
-        btnScanSpeakers.setOnClickListener { viewModel.scanSpeakers() }
-        volumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        binding.btnPlayPause.setOnClickListener { handlePlayPause() }
+        binding.btnStop.setOnClickListener { viewModel.stop() }
+        binding.btnSelectStation.setOnClickListener {
+            (activity as? MainActivity)?.beginPickForPlayer()
+        }
+        binding.btnAddSchedule.setOnClickListener { addAsSchedule() }
+        binding.btnSelectDevice.setOnClickListener { showDeviceSelector() }
+        binding.tvDeviceName.setOnClickListener { showDeviceSelector() }
+
+        binding.seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) viewModel.setVolume(progress / 100f)
+                binding.tvVolume.text = "$progress%"
+                if (fromUser) viewModel.setVolume(progress)
             }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                adjustingVolume = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                adjustingVolume = false
+            }
         })
+
+        binding.tvError.setOnClickListener {
+            val state = PlayerStateHolder.state.value
+            if (state.stationId > 0) {
+                viewModel.replay(state.stationId, state.deviceId.takeIf { it > 0 }, state.volume)
+            }
+        }
     }
 
-    private fun observeData() {
-        viewModel.playbackState.observe(viewLifecycleOwner) { state ->
-            when (state) {
-                PlaybackState.PLAYING -> {
-                    tvStatus.text = getString(R.string.player_playing)
-                    btnPlayPause.text = "暂停"
-                }
-                PlaybackState.PAUSED -> {
-                    tvStatus.text = getString(R.string.player_paused)
-                    btnPlayPause.text = "播放"
-                }
-                PlaybackState.CONNECTING -> {
-                    tvStatus.text = getString(R.string.player_connecting_speaker)
-                }
-                else -> {
-                    tvStatus.text = getString(R.string.player_stopped)
-                    btnPlayPause.text = "播放"
+    private fun handlePlayPause() {
+        val state = PlayerStateHolder.state.value
+        when (state.status) {
+            PlayerStateHolder.Status.PLAYING, PlayerStateHolder.Status.BUFFERING -> viewModel.pause()
+            PlayerStateHolder.Status.PAUSED -> viewModel.resume()
+            else -> {
+                if (state.stationId > 0) {
+                    val deviceId = state.deviceId.takeIf { it > 0 }
+                    Toast.makeText(requireContext(), "正在重新播放…", Toast.LENGTH_SHORT).show()
+                    viewModel.replay(state.stationId, deviceId, state.volume)
+                } else {
+                    (activity as? MainActivity)?.beginPickForPlayer()
                 }
             }
         }
+    }
 
-        viewModel.currentSource.observe(viewLifecycleOwner) { source ->
-            tvStationName.text = source?.name ?: getString(R.string.player_no_source)
+    private fun addAsSchedule() {
+        val state = PlayerStateHolder.state.value
+        if (state.stationId <= 0) {
+            Toast.makeText(requireContext(), "请先选择电台", Toast.LENGTH_SHORT).show()
+            return
         }
+        (activity as? MainActivity)?.openScheduleEditor(
+            state.stationId,
+            state.deviceId.takeIf { it > 0 }
+        )
+    }
 
-        viewModel.currentDevice.observe(viewLifecycleOwner) { device ->
-            tvDeviceName.text = if (device != null) {
-                getString(R.string.player_connected_speaker, device.name)
-            } else {
-                getString(R.string.player_local_device)
-            }
-        }
-
-        // 用 lifecycleScope 收集 Flow
+    private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.defaultDevice.collectLatest { default ->
-                if (default != null) {
-                    tvDeviceName.text = getString(R.string.player_connected_speaker, default.name)
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    PlayerStateHolder.state.collect { state -> render(state) }
                 }
-            }
-        }
-
-        viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
-            btnScanSpeakers.isEnabled = !scanning
-            btnScanSpeakers.text = if (scanning) "扫描中..." else getString(R.string.devices_scan_button)
-        }
-
-        viewModel.error.observe(viewLifecycleOwner) { error ->
-            error?.let {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(getString(R.string.common_error))
-                    .setMessage(it)
-                    .setPositiveButton(getString(R.string.common_ok), null)
-                    .show()
-                viewModel.clearError()
+                launch {
+                    viewModel.devices.collect { devices ->
+                        val state = PlayerStateHolder.state.value
+                        if (state.deviceId <= 0) {
+                            binding.tvDeviceHint.text = if (devices.isEmpty()) {
+                                getString(R.string.devices_empty).substringBefore('\n')
+                            } else {
+                                "${devices.size} 台已保存设备，点击切换"
+                            }
+                        }
+                    }
+                }
+                launch {
+                    viewModel.message.collect { message ->
+                        if (!message.isNullOrBlank() && isAdded) {
+                            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+                            viewModel.consumeMessage()
+                        }
+                    }
+                }
             }
         }
     }
 
-    private fun showSourceSelector() {
-        val items = arrayOf("电台 1", "电台 2", "电台 3")
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.player_select_source))
-            .setItems(items, null)
-            .show()
+    private fun render(state: PlayerStateHolder.State) {
+        val hasStation = state.stationId > 0
+        binding.tvStationName.text = if (hasStation) state.stationName else getString(R.string.player_none)
+        binding.tvStationMeta.text = when {
+            hasStation && state.stationSubtitle.isNotBlank() -> state.stationSubtitle
+            hasStation -> getString(R.string.player_mode_speaker)
+            else -> getString(R.string.player_none_hint)
+        }
+
+        binding.tvStatus.text = when (state.status) {
+            PlayerStateHolder.Status.IDLE -> getString(R.string.player_status_idle)
+            PlayerStateHolder.Status.CONNECTING -> getString(R.string.player_status_connecting)
+            PlayerStateHolder.Status.BUFFERING -> getString(R.string.player_status_buffering)
+            PlayerStateHolder.Status.PLAYING -> getString(R.string.player_status_playing)
+            PlayerStateHolder.Status.PAUSED -> getString(R.string.player_status_paused)
+            PlayerStateHolder.Status.ERROR -> getString(R.string.player_status_error)
+        }
+
+        val playing = state.status == PlayerStateHolder.Status.PLAYING ||
+            state.status == PlayerStateHolder.Status.BUFFERING
+        binding.btnPlayPause.text = if (playing) getString(R.string.player_pause) else getString(R.string.player_play)
+        binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+
+        binding.tvDeviceName.text = if (state.deviceId > 0) state.deviceName else getString(R.string.player_device_local)
+        binding.tvDeviceHint.text = if (state.deviceId > 0) {
+            getString(R.string.player_mode_speaker)
+        } else {
+            getString(R.string.player_select_device)
+        }
+
+        if (!adjustingVolume) {
+            binding.seekVolume.progress = state.volume
+            binding.tvVolume.text = "${state.volume}%"
+        }
+
+        val error = state.error
+        if (error.isNullOrBlank()) {
+            binding.tvError.visibility = View.GONE
+        } else {
+            binding.tvError.visibility = View.VISIBLE
+            binding.tvError.text = error
+        }
     }
 
     private fun showDeviceSelector() {
-        val items = arrayOf(getString(R.string.player_local_device))
+        val devices = viewModel.devices.value
+        val names = mutableListOf<String>()
+        names += getString(R.string.player_device_local)
+        names += devices.map { it.name }
+        names += getString(R.string.devices_title) + " / 扫描"
+
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.player_select_device))
-            .setItems(items, null)
+            .setTitle(R.string.player_select_device)
+            .setItems(names.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> viewModel.switchDevice(null)
+                    which == devices.size + 1 -> startActivity(
+                        android.content.Intent(requireContext(), DevicesActivity::class.java)
+                    )
+                    else -> {
+                        val device = devices[which - 1]
+                        if (!device.canCast) {
+                            Toast.makeText(
+                                requireContext(),
+                                R.string.devices_no_dlna,
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@setItems
+                        }
+                        viewModel.switchDevice(device)
+                    }
+                }
+            }
+            .setNegativeButton(R.string.common_cancel, null)
             .show()
     }
 
-    companion object {
-        fun newInstance(): PlayerFragment = PlayerFragment()
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
     }
 }

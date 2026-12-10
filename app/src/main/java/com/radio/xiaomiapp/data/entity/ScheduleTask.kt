@@ -1,46 +1,48 @@
 package com.radio.xiaomiapp.data.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 /**
- * 定时播放任务实体
- * version: 0.0.1
+ * 定时播放任务（沿用旧表名与旧列名以支持无损升级）
+ * 版本：0.1.0
  */
 @Entity(tableName = "schedule_tasks")
 data class ScheduleTask(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
 
-    /** 任务名称 */
     val name: String,
 
-    /** 关联的音频源ID */
     val sourceId: Long,
 
-    /** 关联的音箱设备ID (null表示手机本地播放) */
     val speakerId: Long? = null,
 
-    /** 开始时间 (HH:mm格式) */
+    /** 开始时间 HH:mm */
     val startTime: String,
 
-    /** 停止时间 (HH:mm格式) */
+    /** 停止时间 HH:mm */
     val stopTime: String,
 
-    /** 重复模式: ONCE, DAILY, WEEKDAYS, WEEKENDS, CUSTOM */
-    val repeatMode: String = "DAILY",
+    val repeatMode: String = REPEAT_DAILY,
 
-    /** 自定义重复日期 (bitmask: 1=周一, 2=周二, ... 64=周日) */
+    /** bit0=周一 ... bit6=周日 */
     val customDays: Int = 0,
 
-    /** 是否启用 */
     val isEnabled: Boolean = true,
 
-    /** 创建时间 */
     val createdAt: Long = System.currentTimeMillis(),
 
-    /** 更新时间 */
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+
+    @ColumnInfo(defaultValue = "50")
+    val volume: Int = 50,
+
+    /** 最近执行结果说明 */
+    val lastResult: String? = null,
+
+    val lastRunAt: Long? = null
 ) {
     companion object {
         const val REPEAT_ONCE = "ONCE"

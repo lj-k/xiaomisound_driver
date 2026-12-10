@@ -3,73 +3,85 @@ package com.radio.xiaomiapp.scheduler
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
+import android.os.PowerManager
 import com.radio.xiaomiapp.RadioApplication
-import com.radio.xiaomiapp.data.entity.SpeakerDevice
+import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.data.entity.ScheduleTask
 import com.radio.xiaomiapp.player.PlaybackService
-import com.radio.xiaomiapp.player.RadioPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * 定时触发广播接收器
- * version: 0.0.1
+ * 定时任务触发接收器
+ * 版本：0.1.0
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
-    companion object {
-        private const val TAG = "ScheduleReceiver"
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action != ScheduleScheduler.ACTION_START && action != ScheduleScheduler.ACTION_STOP) return
+        val taskId = intent.getLongExtra(ScheduleScheduler.EXTRA_TASK_ID, -1)
+        if (taskId <= 0) return
+
+        val pending = goAsync()
+        val app = context.applicationContext as RadioApplication
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                when (action) {
+                    ScheduleScheduler.ACTION_START -> handleStart(context, app, taskId)
+                    ScheduleScheduler.ACTION_STOP -> handleStop(context, app, taskId)
+                }
+            } catch (e: Exception) {
+                AppLog.e("ScheduleReceiver", "处理定时任务失败 id=$taskId", e)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private suspend fun handleStart(context: Context, app: RadioApplication, taskId: Long) {
+        val task = app.scheduleRepository.getById(taskId) ?: run {
+            AppLog.w("ScheduleReceiver", "任务 $taskId 不存在")
+            return
+        }
+        if (!task.isEnabled) {
+            AppLog.i("ScheduleReceiver", "任务 $taskId 已禁用，跳过")
+            return
+        }
+        val station = app.stationRepository.getById(task.sourceId)
+        if (station == null) {
+            app.scheduleRepository.setLastResult(taskId, "失败：电台已删除")
+            AppLog.w("ScheduleReceiver", "任务 $taskId 的电台不存在")
+            return
+        }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        val action = intent.action
-        val taskId = intent.getLongExtra(ScheduleScheduler.EXTRA_TASK_ID, -1)
-        val sourceId = intent.getLongExtra(ScheduleScheduler.EXTRA_SOURCE_ID, -1)
-        val speakerId = intent.getLongExtra(ScheduleScheduler.EXTRA_SPEAKER_ID, -1)
+        acquireWakeLock(context)
+        app.scheduleScheduler.onStartFired(task)
+        PlaybackService.play(context, station.id, task.speakerId, task.volume)
+        app.scheduleRepository.setLastResult(taskId, "已触发：${station.name}")
+        AppLog.i("ScheduleReceiver", "任务 $taskId 触发播放 ${station.name}")
+    }
 
-        Log.i(TAG, "Received: $action for task $taskId, source $sourceId")
-
-        val app = context.applicationContext as RadioApplication
-
-        when (action) {
-            ScheduleScheduler.ACTION_START_SCHEDULE -> {
-                scope.launch {
-                    // 获取音频源和音箱信息
-                    val source = app.radioSourceRepository.getSourceById(sourceId)
-                    if (source == null) {
-                        Log.e(TAG, "Source not found: $sourceId")
-                        return@launch
-                    }
-
-                    val url = source.streamUrl
-
-                    val mode: String
-                    val speaker: SpeakerDevice?
-                    if (speakerId > 0) {
-                        speaker = app.speakerDeviceRepository.getDeviceById(speakerId)
-                        mode = RadioPlayer.MODE_SPEAKER
-                    } else {
-                        speaker = null
-                        mode = RadioPlayer.MODE_LOCAL
-                    }
-
-                    // 启动播放服务
-                    PlaybackService.startService(context, url, mode)
-
-                    // 同时停止闹钟（停止时间会由独立闹钟触发）
-                    // 如果需要，可以在这里设置一个临时的停止闹钟
-                }
+    private suspend fun handleStop(context: Context, app: RadioApplication, taskId: Long) {
+        val task = app.scheduleRepository.getById(taskId)
+        PlaybackService.stop(context)
+        if (task != null) {
+            app.scheduleRepository.setLastResult(taskId, "已停止")
+            if (task.repeatMode == ScheduleTask.REPEAT_ONCE) {
+                app.scheduleRepository.setEnabled(taskId, false)
             }
+        }
+        AppLog.i("ScheduleReceiver", "任务 $taskId 停止播放")
+    }
 
-            ScheduleScheduler.ACTION_STOP_SCHEDULE -> {
-                val stopIntent = Intent(context, PlaybackService::class.java).apply {
-                    setAction(PlaybackService.ACTION_STOP)
-                }
-                context.startService(stopIntent)
+    private fun acquireWakeLock(context: Context) {
+        runCatching {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "XiaomiRadio:schedule").apply {
+                setReferenceCounted(false)
+                acquire(30_000)
             }
         }
     }

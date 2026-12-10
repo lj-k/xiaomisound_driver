@@ -2,209 +2,171 @@ package com.radio.xiaomiapp.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.radio.xiaomiapp.RadioApplication
+import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
-import com.radio.xiaomiapp.discovery.DeviceDiscoveryManager
-import com.radio.xiaomiapp.discovery.DiscoveredDevice
-import com.radio.xiaomiapp.player.RadioPlayer
-import com.radio.xiaomiapp.data.entity.RadioSource
+import com.radio.xiaomiapp.discovery.SpeakerDiscovery
+import com.radio.xiaomiapp.player.PlaybackService
+import com.radio.xiaomiapp.player.PlayerStateHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * version: 0.0.1
+ * 版本：0.1.0
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as RadioApplication
-    private val speakerRepository = app.speakerDeviceRepository
-    private val sourceRepository = app.radioSourceRepository
+    private val speakerRepository = app.speakerRepository
 
-    // 播放状态
-    private val player = RadioPlayer(application)
+    val state: StateFlow<PlayerStateHolder.State> = PlayerStateHolder.state
+    val devices: StateFlow<List<SpeakerDevice>> = speakerRepository.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val defaultDevice: StateFlow<SpeakerDevice?> = speakerRepository.observeDefault()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    // Flow暴露给Fragment，Fragment用collect
-    val onlineDevices = speakerRepository.getOnlineDevices()
-    val defaultDevice = speakerRepository.getDefaultDevice()
+    private val _discovered = MutableStateFlow<List<SpeakerDiscovery.DiscoveredSpeaker>>(emptyList())
+    val discovered: StateFlow<List<SpeakerDiscovery.DiscoveredSpeaker>> = _discovered.asStateFlow()
 
-    // 播放状态 - LiveData暴露
-    private val _playbackState = MutableLiveData(PlaybackState.STOPPED)
-    val playbackState: LiveData<PlaybackState> = _playbackState
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
-    private val _currentSource = MutableLiveData<RadioSource?>()
-    val currentSource: LiveData<RadioSource?> = _currentSource
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
 
-    private val _currentDevice = MutableLiveData<SpeakerDevice?>()
-    val currentDevice: LiveData<SpeakerDevice?> = _currentDevice
+    private var scanJob: Job? = null
+    private var discovery: SpeakerDiscovery? = null
 
-    private val _playbackMode = MutableLiveData(RadioPlayer.MODE_LOCAL)
-    val playbackMode: LiveData<String> = _playbackMode
-
-    private val _isScanning = MutableLiveData(false)
-    val isScanning: LiveData<Boolean> = _isScanning
-
-    private val _error = MutableLiveData<String?>()
-    val error: LiveData<String?> = _error
-
-    private val _discoveredDevices = MutableLiveData<List<DiscoveredDevice>>(emptyList())
-    val discoveredDevices: LiveData<List<DiscoveredDevice>> = _discoveredDevices
-
-    private var discoveryJob: Job? = null
-
-    init {
-        player.addListener(object : com.radio.xiaomiapp.player.PlaybackListener {
-            override fun onPlay() { _playbackState.postValue(PlaybackState.PLAYING) }
-            override fun onPause() { _playbackState.postValue(PlaybackState.PAUSED) }
-            override fun onStop() { _playbackState.postValue(PlaybackState.STOPPED) }
-            override fun onBuffering() { _playbackState.postValue(PlaybackState.BUFFERING) }
-            override fun onConnecting() { _playbackState.postValue(PlaybackState.CONNECTING) }
-            override fun onError(message: String) { _error.postValue(message) }
-        })
+    fun play(station: RadioStation, deviceId: Long?) {
+        PlaybackService.play(getApplication(), station.id, deviceId)
     }
 
-    // ===== 播放控制 =====
+    fun replay(stationId: Long, deviceId: Long?, volume: Int) {
+        PlaybackService.play(getApplication(), stationId, deviceId, volume)
+    }
 
-    fun play(source: RadioSource, speakerDevice: SpeakerDevice? = null) {
+    fun playWithDefaultDevice(station: RadioStation) {
         viewModelScope.launch {
-            _currentSource.value = source
-
-            val mode: String
-            val actualSpeaker: SpeakerDevice?
-
-            if (speakerDevice != null) {
-                actualSpeaker = speakerDevice
-                _currentDevice.value = speakerDevice
-                mode = RadioPlayer.MODE_SPEAKER
-            } else {
-                val default = defaultDevice.first()
-                if (default != null) {
-                    actualSpeaker = default
-                    _currentDevice.value = default
-                    mode = RadioPlayer.MODE_SPEAKER
-                } else {
-                    actualSpeaker = null
-                    mode = RadioPlayer.MODE_LOCAL
-                }
-            }
-            _playbackMode.value = mode
-
-            player.play(source.streamUrl, mode, actualSpeaker)
-
-            sourceRepository.updateLastPlayed(source.id)
+            val device = withContext(Dispatchers.IO) { speakerRepository.getDefault() }
+            PlaybackService.play(getApplication(), station.id, device?.id)
         }
     }
 
-    fun togglePlayPause() {
-        when (_playbackState.value) {
-            PlaybackState.PLAYING -> player.pause()
-            PlaybackState.PAUSED -> player.resume()
-            PlaybackState.STOPPED, null -> _currentSource.value?.let { play(it) }
-            else -> {}
+    fun toggle() = PlaybackService.toggle(getApplication())
+    fun pause() = PlaybackService.pause(getApplication())
+    fun resume() = PlaybackService.resume(getApplication())
+    fun stop() = PlaybackService.stop(getApplication())
+
+    fun setVolume(volume: Int) {
+        PlaybackService.setVolume(getApplication(), volume)
+    }
+
+    fun switchDevice(device: SpeakerDevice?) {
+        val current = PlayerStateHolder.state.value
+        if (current.stationId <= 0) {
+            _message.value = "请先选择电台"
+            return
         }
-    }
-
-    fun stop() {
-        player.stop()
-        _currentSource.value = null
-        _currentDevice.value = null
-    }
-
-    fun switchToSpeaker(speaker: SpeakerDevice) {
-        viewModelScope.launch {
-            _currentDevice.value = speaker
-            _playbackMode.value = RadioPlayer.MODE_SPEAKER
-            _currentSource.value?.let {
-                player.switchToSpeaker(speaker)
-            }
-        }
-    }
-
-    fun switchToLocal() {
-        _currentDevice.value = null
-        _playbackMode.value = RadioPlayer.MODE_LOCAL
-        player.switchToLocal()
-    }
-
-    fun setVolume(volume: Float) {
-        player.setVolume(volume)
-    }
-
-    // ===== 设备发现 =====
-
-    fun scanSpeakers() {
-        discoveryJob?.cancel()
-        _isScanning.value = true
-
-        val manager = DeviceDiscoveryManager(getApplication())
-        discoveryJob = viewModelScope.launch(Dispatchers.IO) {
-            val found = mutableListOf<DiscoveredDevice>()
-            manager.discoverXiaomiSpeakers().collect { device ->
-                if (found.none { it.ipAddress == device.ipAddress }) {
-                    found.add(device)
-                    _discoveredDevices.postValue(found.toList())
-                }
-            }
-        }
-    }
-
-    fun stopScan() {
-        discoveryJob?.cancel()
-        _isScanning.value = false
-    }
-
-    fun saveDiscoveredDevice(device: DiscoveredDevice) {
-        viewModelScope.launch {
-            val existing = speakerRepository.getDeviceByIp(device.ipAddress)
-            if (existing == null) {
-                speakerRepository.insert(device.toSpeakerDevice())
-            } else {
-                speakerRepository.updateOnlineStatus(existing.id, true)
-            }
-        }
-    }
-
-    fun addManualDevice(name: String, ip: String, port: Int, token: String, model: String? = null) {
-        viewModelScope.launch {
-            val device = SpeakerDevice(
-                name = name,
-                model = model,
-                ipAddress = ip,
-                port = port,
-                token = token,
-                discoveredBy = "manual"
-            )
-            speakerRepository.insert(device)
-        }
+        PlaybackService.play(getApplication(), current.stationId, device?.id, current.volume)
     }
 
     fun setDefaultDevice(device: SpeakerDevice) {
-        viewModelScope.launch {
-            speakerRepository.setDefault(device.id)
-        }
+        viewModelScope.launch(Dispatchers.IO) { speakerRepository.setDefault(device) }
     }
 
     fun deleteDevice(device: SpeakerDevice) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             speakerRepository.delete(device)
+            _message.value = "已删除设备 ${device.name}"
         }
     }
 
-    fun clearError() {
-        _error.value = null
+    fun saveDiscovered(device: SpeakerDiscovery.DiscoveredSpeaker) {
+        viewModelScope.launch(Dispatchers.IO) {
+            speakerRepository.saveDiscovered(device)
+            _message.value = "已保存 ${device.name}"
+        }
+    }
+
+    fun addManualDevice(name: String, ip: String, controlUrl: String?) {
+        val trimmed = ip.trim()
+        if (trimmed.isEmpty()) {
+            _message.value = "请输入 IP 地址"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            speakerRepository.addManual(name, trimmed, controlUrl?.trim()?.ifBlank { null })
+            _message.value = "已保存 $trimmed"
+        }
+    }
+
+    fun scan() {
+        if (_scanning.value) return
+        scanJob?.cancel()
+        discovery = SpeakerDiscovery(getApplication())
+        _discovered.value = emptyList()
+        _scanning.value = true
+        scanJob = viewModelScope.launch {
+            try {
+                val report = discovery?.scan(timeoutMs = 5000) { list ->
+                    _discovered.value = list
+                }
+                val devices = report?.devices.orEmpty()
+                _discovered.value = devices
+                val errors = report?.errors.orEmpty()
+                if (report == null || !report.wifiConnected) {
+                    _message.value = "请先连接 WiFi"
+                } else if (devices.isEmpty()) {
+                    _message.value = if (errors.isNotEmpty()) {
+                        errors.entries.joinToString("；") { "${it.key.name}: ${it.value}" }
+                    } else {
+                        "未发现设备，请确认同一 WiFi 且未开启 AP 隔离"
+                    }
+                } else {
+                    _message.value = "发现 ${devices.size} 台设备"
+                }
+
+                // 自动保存识别为小米且可投播的设备；无默认设备时自动设为默认
+                val xiaomi = devices.filter { it.isLikelyXiaomi && it.canCast }
+                if (xiaomi.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        val saved = xiaomi.map { speakerRepository.saveDiscovered(it) }
+                        if (speakerRepository.getDefault() == null) {
+                            saved.firstOrNull()?.let { speakerRepository.setDefault(it) }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                AppLog.e("PlayerViewModel", "扫描失败", e)
+                _message.value = "扫描失败：${e.message}"
+            } finally {
+                _scanning.value = false
+            }
+        }
+    }
+
+    fun cancelScan() {
+        discovery?.cancel()
+        scanJob?.cancel()
+        _scanning.value = false
+    }
+
+    fun consumeMessage() {
+        _message.value = null
     }
 
     override fun onCleared() {
+        discovery?.cancel()
         super.onCleared()
-        player.stop()
     }
-}
-
-enum class PlaybackState {
-    PLAYING, PAUSED, STOPPED, BUFFERING, CONNECTING, ERROR
 }

@@ -10,29 +10,26 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 import kotlinx.coroutines.flow.Flow
 
 /**
- * ScheduleTask DAO
- * version: 0.0.1
+ * 定时任务 DAO
+ * 版本：0.1.0
  */
 @Dao
 interface ScheduleTaskDao {
 
-    @Query("SELECT * FROM schedule_tasks ORDER BY startTime ASC")
-    fun getAllTasks(): Flow<List<ScheduleTask>>
+    @Query("SELECT * FROM schedule_tasks ORDER BY startTime ASC, id ASC")
+    fun observeAll(): Flow<List<ScheduleTask>>
 
     @Query("SELECT * FROM schedule_tasks WHERE id = :id")
-    suspend fun getTaskById(id: Long): ScheduleTask?
+    suspend fun getById(id: Long): ScheduleTask?
 
     @Query("SELECT * FROM schedule_tasks WHERE isEnabled = 1")
-    fun getEnabledTasks(): Flow<List<ScheduleTask>>
+    fun observeEnabled(): Flow<List<ScheduleTask>>
 
     @Query("SELECT * FROM schedule_tasks WHERE isEnabled = 1")
-    suspend fun getEnabledTasksSync(): List<ScheduleTask>
+    suspend fun getEnabledSync(): List<ScheduleTask>
 
-    @Query("SELECT COUNT(*) FROM schedule_tasks WHERE isEnabled = 1")
-    suspend fun getEnabledCount(): Int
-
-    @Query("UPDATE schedule_tasks SET isEnabled = :isEnabled, updatedAt = :timestamp WHERE id = :id")
-    suspend fun setEnabled(id: Long, isEnabled: Boolean, timestamp: Long = System.currentTimeMillis())
+    @Query("SELECT * FROM schedule_tasks WHERE sourceId = :sourceId")
+    suspend fun getBySource(sourceId: Long): List<ScheduleTask>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(task: ScheduleTask): Long
@@ -45,4 +42,10 @@ interface ScheduleTaskDao {
 
     @Query("DELETE FROM schedule_tasks WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("UPDATE schedule_tasks SET isEnabled = :enabled, updatedAt = :now WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE schedule_tasks SET lastResult = :result, lastRunAt = :now, updatedAt = :now WHERE id = :id")
+    suspend fun setLastResult(id: Long, result: String, now: Long = System.currentTimeMillis())
 }

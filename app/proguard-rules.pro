@@ -1,42 +1,24 @@
-# ProGuard rules for XiaomiRadio
-# version: 0.0.1
-
--keepattributes *Annotation*
--keepattributes SourceFile,LineNumberTable
--keepattributes Signature
+# Media3 / ExoPlayer
+-dontwarn androidx.media3.**
+-keep class androidx.media3.** { *; }
+-keep interface androidx.media3.** { *; }
 
 # Room
--keep class androidx.room.** { *; }
--dontwarn androidx.room.**
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-dontwarn androidx.room.paging.**
 
-# OkHttp
+# OkHttp / Okio
 -dontwarn okhttp3.**
 -dontwarn okio.**
--keep class okhttp3.** { *; }
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
 
-# Retrofit
--keepattributes Exceptions, InnerClasses, Signature, Throwable, *JavascriptInterface*
--dontwarn retrofit2.**
--keep class retrofit2.** { *; }
--keepclasseswithmembers class * {
-    @retrofit2.http.* <methods>;
-}
+# Kotlin metadata
+-keepattributes *Annotation*, InnerClasses, Signature, Exceptions
+-keepclassmembers class kotlin.Metadata { public <methods>; }
 
-# Gson
--keepattributes Signature
--keepattributes *Annotation*
--dontwarn sun.misc.**
--keep class com.google.gson.stream.** { *; }
-
-# ExoPlayer / Media3
--keep class androidx.media3.** { *; }
--dontwarn androidx.media3.**
-
-# Kotlin Coroutines
--keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
--keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
--keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
--dontwarn kotlinx.coroutines.**
-
-# Application classes
--keep class com.radio.xiaomiapp.** { *; }
+# 保留数据实体字段名（JSON/反射场景）
+-keepclassmembers class com.radio.xiaomiapp.data.entity.** { *; }
+-keepclassmembers class com.radio.xiaomiapp.core.model.** { *; }

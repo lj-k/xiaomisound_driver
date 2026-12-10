@@ -17,7 +17,6 @@
 /app/release-key.properties
 
 # Gradle wrapper jar
-gradle/wrapper/gradle-wrapper.jar
 
 # Android
 *.apk

@@ -1,0 +1,94 @@
+package com.radio.xiaomiapp.ui.schedule
+
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.switchmaterial.SwitchMaterial
+import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.core.util.TimeUtils
+import com.radio.xiaomiapp.data.entity.ScheduleTask
+
+/**
+ * 定时任务卡片
+ * 版本：0.1.0
+ */
+data class ScheduleItem(
+    val task: ScheduleTask,
+    val stationName: String?,
+    val deviceName: String,
+    val nextTriggerAt: Long?,
+    val lastResult: String
+)
+
+class ScheduleCardAdapter(
+    private val onToggle: (ScheduleItem, Boolean) -> Unit,
+    private val onEdit: (ScheduleItem) -> Unit,
+    private val onDelete: (ScheduleItem) -> Unit
+) : ListAdapter<ScheduleItem, ScheduleCardAdapter.VH>(Diff) {
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val view = LayoutInflater.from(parent.context).inflate(R.layout.item_schedule_task, parent, false)
+        return VH(view)
+    }
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        holder.bind(getItem(position))
+    }
+
+    inner class VH(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val name: TextView = itemView.findViewById(R.id.tv_name)
+        private val switch: SwitchMaterial = itemView.findViewById(R.id.switch_enabled)
+        private val station: TextView = itemView.findViewById(R.id.tv_station)
+        private val device: TextView = itemView.findViewById(R.id.tv_device)
+        private val time: TextView = itemView.findViewById(R.id.tv_time)
+        private val repeat: TextView = itemView.findViewById(R.id.tv_repeat)
+        private val next: TextView = itemView.findViewById(R.id.tv_next)
+        private val last: TextView = itemView.findViewById(R.id.tv_last)
+        private val edit: ImageButton = itemView.findViewById(R.id.btn_edit)
+        private val delete: ImageButton = itemView.findViewById(R.id.btn_delete)
+
+        fun bind(item: ScheduleItem) {
+            val task = item.task
+            name.text = task.name
+            station.text = item.stationName
+                ?: itemView.context.getString(R.string.schedule_no_station)
+            station.setTextColor(
+                itemView.context.getColor(
+                    if (item.stationName == null) R.color.error else R.color.mi_orange
+                )
+            )
+            device.text = "${itemView.context.getString(R.string.schedule_device)}：${item.deviceName}"
+            time.text = "${task.startTime} - ${task.stopTime}"
+            repeat.text = "${itemView.context.getString(R.string.schedule_repeat)}：" +
+                TimeUtils.describeRepeat(task.repeatMode, task.customDays)
+            next.text = if (item.nextTriggerAt != null) {
+                "${itemView.context.getString(R.string.schedule_next)}：" +
+                    TimeUtils.formatDateTime(item.nextTriggerAt)
+            } else {
+                "${itemView.context.getString(R.string.schedule_next)}：-"
+            }
+            last.text = "${itemView.context.getString(R.string.schedule_last)}：${item.lastResult}"
+
+            switch.setOnCheckedChangeListener(null)
+            switch.isChecked = task.isEnabled
+            switch.setOnCheckedChangeListener { _, isChecked -> onToggle(item, isChecked) }
+
+            itemView.setOnClickListener { onEdit(item) }
+            edit.setOnClickListener { onEdit(item) }
+            delete.setOnClickListener { onDelete(item) }
+        }
+    }
+
+    private object Diff : DiffUtil.ItemCallback<ScheduleItem>() {
+        override fun areItemsTheSame(oldItem: ScheduleItem, newItem: ScheduleItem): Boolean =
+            oldItem.task.id == newItem.task.id
+
+        override fun areContentsTheSame(oldItem: ScheduleItem, newItem: ScheduleItem): Boolean =
+            oldItem == newItem
+    }
+}

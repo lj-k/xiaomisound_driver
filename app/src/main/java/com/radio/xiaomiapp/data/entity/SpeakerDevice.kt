@@ -1,50 +1,63 @@
 package com.radio.xiaomiapp.data.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * 小爱音箱设备实体
- * version: 0.0.1
+ * 音箱设备实体（沿用旧表名与旧列名以支持无损升级）
+ * 版本：0.1.0
  */
-@Entity(tableName = "speaker_devices")
+@Entity(
+    tableName = "speaker_devices",
+    indices = [Index(value = ["udn"], unique = true)]
+)
 data class SpeakerDevice(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
 
-    /** 设备名称 */
     val name: String,
 
-    /** 设备型号 */
     val model: String? = null,
 
-    /** 设备IP地址 */
     val ipAddress: String,
 
-    /** 设备端口 (通常54321) */
+    /** 旧字段：MiIO端口，保留兼容 */
     val port: Int = 54321,
 
-    /** 设备Token (MiIO协议认证) */
-    val token: String,
+    /** 旧字段：可选Token，DLNA播放不需要 */
+    val token: String = "",
 
-    /** MAC地址 */
     val macAddress: String? = null,
 
-    /** 是否在线 */
     val isOnline: Boolean = true,
 
-    /** 是否默认播放设备 */
     val isDefault: Boolean = false,
 
-    /** 连接来源: discovered, manual */
     val discoveredBy: String = "discovered",
 
-    /** 备注 */
     val note: String? = null,
 
-    /** 添加时间 */
     val createdAt: Long = System.currentTimeMillis(),
 
-    /** 最后连接时间 */
-    val lastConnectedAt: Long? = null
-)
+    val lastConnectedAt: Long? = null,
+
+    /** DLNA AVTransport 控制地址 */
+    val dlnaControlUrl: String? = null,
+
+    /** DLNA RenderingControl 控制地址 */
+    val dlnaRenderingControlUrl: String? = null,
+
+    /** 设备描述地址 */
+    val location: String? = null,
+
+    /** UPnP UDN */
+    val udn: String? = null,
+
+    /** 能力标识：dlna/miio/airplay */
+    val capabilities: String? = null,
+
+    val lastSeenAt: Long? = null
+) {
+    val canCast: Boolean get() = !dlnaControlUrl.isNullOrBlank()
+}

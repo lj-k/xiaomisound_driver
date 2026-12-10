@@ -1,0 +1,151 @@
+package com.radio.xiaomiapp.ui.schedule
+
+import android.app.Dialog
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
+import android.widget.EditText
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.core.util.StationFilter
+import com.radio.xiaomiapp.core.util.StationFilterEngine
+import com.radio.xiaomiapp.data.entity.RadioStation
+import com.radio.xiaomiapp.databinding.SheetStationPickerBinding
+import com.radio.xiaomiapp.ui.ScheduleViewModel
+import com.radio.xiaomiapp.ui.sources.StationAdapter
+import kotlinx.coroutines.launch
+
+/**
+ * 定时任务选台：搜索 + 地区/语言/风格/收藏筛选
+ * 版本：0.1.0
+ */
+class StationPickerDialog : DialogFragment() {
+
+    private var _binding: SheetStationPickerBinding? = null
+    private val binding get() = _binding!!
+
+    private lateinit var viewModel: ScheduleViewModel
+    private lateinit var adapter: StationAdapter
+    private var allStations: List<RadioStation> = emptyList()
+    private var filter = StationFilter()
+
+    var onPick: ((RadioStation) -> Unit)? = null
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        _binding = SheetStationPickerBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        viewModel = ViewModelProvider(requireActivity())[ScheduleViewModel::class.java]
+
+        adapter = StationAdapter(
+            pickMode = true,
+            onClick = { station ->
+                onPick?.invoke(station)
+                dismiss()
+            },
+            onFavorite = {},
+            onMore = { _, _ -> }
+        )
+        binding.recyclerPick.layoutManager = LinearLayoutManager(requireContext())
+        binding.recyclerPick.adapter = adapter
+
+        binding.etPickSearch.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) {
+                filter = filter.copy(query = s?.toString().orEmpty())
+                render()
+            }
+
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        })
+
+        binding.pickChipFavorite.setOnClickListener {
+            filter = filter.copy(favoritesOnly = !filter.favoritesOnly)
+            render()
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.stations.collect { stations ->
+                    allStations = stations
+                    setupDropdowns(stations)
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun setupDropdowns(stations: List<RadioStation>) {
+        bindDropdown(
+            binding.pickFilterRegion,
+            stations.mapNotNull { it.country?.takeIf { c -> c.isNotBlank() } }.distinct().sorted()
+        ) { value -> filter = filter.copy(country = value); render() }
+        bindDropdown(
+            binding.pickFilterLanguage,
+            stations.mapNotNull { it.language?.takeIf { l -> l.isNotBlank() } }.distinct().sorted()
+        ) { value -> filter = filter.copy(language = value); render() }
+        bindDropdown(
+            binding.pickFilterGenre,
+            stations.mapNotNull { it.category?.takeIf { c -> c.isNotBlank() } }.distinct().sorted()
+        ) { value -> filter = filter.copy(genre = value); render() }
+    }
+
+    private fun bindDropdown(view: AutoCompleteTextView, values: List<String>, onSelect: (String?) -> Unit) {
+        val items = listOf("全部") + values
+        view.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, items))
+        view.setOnClickListener { view.showDropDown() }
+        view.setOnItemClickListener { _, _, position, _ ->
+            val value = if (position == 0) null else items[position]
+            view.setText(value ?: "", false)
+            onSelect(value)
+        }
+    }
+
+    private fun render() {
+        val list = StationFilterEngine.apply(allStations, filter)
+        adapter.submitList(list)
+        binding.tvPickCount.text = getString(R.string.filter_result_fmt, list.size)
+        binding.tvPickEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        binding.recyclerPick.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        binding.pickChipFavorite.setBackgroundResource(
+            if (filter.favoritesOnly) R.drawable.bg_chip_selected else R.drawable.bg_chip
+        )
+        binding.pickChipFavorite.setTextColor(
+            ContextCompat.getColor(
+                requireContext(),
+                if (filter.favoritesOnly) R.color.white else R.color.text_secondary
+            )
+        )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.let { window ->
+            val metrics = resources.displayMetrics
+            window.setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                (metrics.heightPixels * 0.92).toInt()
+            )
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+}

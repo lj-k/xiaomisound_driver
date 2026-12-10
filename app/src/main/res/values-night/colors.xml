@@ -1,4 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 保留默认系统颜色引用占位 -->
+    <color name="mi_orange">#FF7A1A</color>
+    <color name="mi_orange_dark">#E65C00</color>
+    <color name="mi_orange_light">#FFA45C</color>
+
+    <color name="background">#101010</color>
+    <color name="surface">#1A1A1A</color>
+    <color name="surface_variant">#242424</color>
+    <color name="card_background">#1E1E1E</color>
+
+    <color name="on_primary">#FFFFFF</color>
+    <color name="text_primary">#F2F2F2</color>
+    <color name="text_secondary">#B0B0B0</color>
+    <color name="text_hint">#7A7A7A</color>
+
+    <color name="status_online">#81C784</color>
+    <color name="status_offline">#EF9A9A</color>
+    <color name="status_untested">#9E9E9E</color>
+    <color name="status_connectable">#81C784</color>
+    <color name="status_unconnectable">#EF9A9A</color>
+    <color name="status_detecting">#64B5F6</color>
+
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+    <color name="transparent">#00000000</color>
+    <color name="divider">#2E2E2E</color>
+    <color name="error">#EF9A9A</color>
+    <color name="warning">#FFB74D</color>
+    <color name="success">#81C784</color>
+
+    <color name="chip_bg">#2A2A2A</color>
+    <color name="chip_selected_bg">#FF6900</color>
+    <color name="scrim">#99000000</color>
 </resources>

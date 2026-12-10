@@ -5,244 +5,134 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.util.TimeUtils
 import com.radio.xiaomiapp.data.entity.ScheduleTask
-import com.radio.xiaomiapp.data.repository.ScheduleTaskRepository
+import com.radio.xiaomiapp.data.repository.ScheduleRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.util.Calendar
 
 /**
- * 定时任务调度器
- * version: 0.0.1
+ * 定时任务调度器（精确闹钟 + 降级）
+ * 版本：0.1.0
  */
-class ScheduleScheduler(private val context: Context) {
+class ScheduleScheduler(
+    private val context: Context,
+    private val repository: ScheduleRepository
+) {
 
     companion object {
         private const val TAG = "ScheduleScheduler"
+        const val ACTION_START = "com.radio.xiaomiapp.action.SCHEDULE_START"
+        const val ACTION_STOP = "com.radio.xiaomiapp.action.SCHEDULE_STOP"
+        const val EXTRA_TASK_ID = "task_id"
 
-        const val ACTION_START_SCHEDULE = "com.radio.xiaomiapp.ACTION_START_SCHEDULE"
-        const val ACTION_STOP_SCHEDULE = "com.radio.xiaomiapp.ACTION_STOP_SCHEDULE"
-        const val EXTRA_TASK_ID = "extra_task_id"
-        const val EXTRA_SOURCE_ID = "extra_source_id"
-        const val EXTRA_SPEAKER_ID = "extra_speaker_id"
-        const val EXTRA_URL = "extra_url"
-        const val EXTRA_STOP_TIME = "extra_stop_time"
-
-        private fun getRequestCode(taskId: Long, isStart: Boolean): Int {
-            return (taskId.toInt() shl 1) or if (isStart) 1 else 0
-        }
+        fun startRequestCode(taskId: Long): Int = (taskId * 2).toInt()
+        fun stopRequestCode(taskId: Long): Int = (taskId * 2 + 1).toInt()
     }
 
-    private val alarmManager: AlarmManager by lazy {
-        context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    }
-
+    private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * 为一个任务设置开始和停止闹钟
-     */
-    fun scheduleTask(task: ScheduleTask) {
-        cancelTask(task)
+    fun canScheduleExact(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+    }
 
+    /** 任务保存/启用后调用：设置下一次开始与对应停止 */
+    fun schedule(task: ScheduleTask) {
+        cancel(task)
         if (!task.isEnabled) return
-
-        val startTime = calculateNextTime(task.startTime, task.repeatMode, task.customDays)
-        val stopTime = calculateNextTime(task.stopTime, task.repeatMode, task.customDays, baseTime = startTime)
-
-        // 设置开始闹钟
-        scheduleAlarm(task, true, startTime)
-
-        // 设置停止闹钟（停止时间应在开始时间之后）
-        if (stopTime != null && stopTime.after(startTime)) {
-            scheduleAlarm(task, false, stopTime)
+        val nextStart = TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays)
+        if (nextStart == null) {
+            AppLog.w(TAG, "任务 ${task.id} 无下一次触发时间")
+            return
         }
+        setStartAlarm(task, nextStart)
+        val stop = TimeUtils.stopAfter(nextStart, task.stopTime)
+        if (stop != null) setStopAlarm(task, stop)
+        AppLog.i(TAG, "已排程任务 ${task.id} 开始=${TimeUtils.formatDateTime(nextStart)}")
     }
 
-    /**
-     * 取消一个任务的所有闹钟
-     */
-    fun cancelTask(task: ScheduleTask) {
-        val startIntent = createIntent(task, true)
-        val stopIntent = createIntent(task, false)
-
-        alarmManager.cancel(createPendingIntent(task.id, true, startIntent))
-        alarmManager.cancel(createPendingIntent(task.id, false, stopIntent))
+    fun cancel(task: ScheduleTask) {
+        alarmManager.cancel(startPendingIntent(task.id))
+        alarmManager.cancel(stopPendingIntent(task.id))
     }
 
-    /**
-     * 为所有启用的任务重新调度
-     */
-    fun rescheduleAll(repository: ScheduleTaskRepository) {
+    /** 触发开始后：设置本次停止（幂等）并安排下一次开始 */
+    fun onStartFired(task: ScheduleTask) {
+        val now = System.currentTimeMillis()
+        val stop = TimeUtils.stopAfter(now, task.stopTime)
+        if (stop != null) setStopAlarm(task, stop)
+        if (task.repeatMode != ScheduleTask.REPEAT_ONCE) {
+            val next = TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays, now + 1000)
+            if (next != null) setStartAlarm(task, next)
+        }
+        AppLog.i(TAG, "任务 ${task.id} 已触发")
+    }
+
+    fun rescheduleAllAsync() {
         scope.launch {
-            val tasks = repository.getEnabledTasksSync()
-            tasks.forEach { task ->
-                scheduleTask(task)
-            }
+            runCatching {
+                val tasks = repository.getEnabled()
+                tasks.forEach { schedule(it) }
+                AppLog.i(TAG, "已恢复 ${tasks.size} 个定时任务")
+            }.onFailure { AppLog.e(TAG, "恢复定时任务失败", it) }
         }
     }
 
-    private fun calculateNextTime(
-        timeStr: String,
-        repeatMode: String,
-        customDays: Int,
-        baseTime: Calendar? = null
-    ): Calendar? {
+    private fun setStartAlarm(task: ScheduleTask, triggerAt: Long) {
+        val pending = startPendingIntent(task.id)
+        setAlarm(pending, triggerAt, "开始")
+    }
+
+    private fun setStopAlarm(task: ScheduleTask, triggerAt: Long) {
+        val pending = stopPendingIntent(task.id)
+        setAlarm(pending, triggerAt, "停止")
+    }
+
+    private fun setAlarm(pending: PendingIntent, triggerAt: Long, label: String) {
         try {
-            val parts = timeStr.split(":")
-            val hour = parts[0].toInt()
-            val minute = parts[1].toInt()
-
-            val calendar = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, hour)
-                set(Calendar.MINUTE, minute)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-
-            when (repeatMode) {
-                ScheduleTask.REPEAT_ONCE -> {
-                    // 如果时间已过，直接返回null（不设置闹钟）
-                    if (!calendar.after(Calendar.getInstance())) {
-                        return null
-                    }
-                }
-                ScheduleTask.REPEAT_DAILY -> {
-                    // 如果今天已过，设为明天
-                    if (!calendar.after(Calendar.getInstance())) {
-                        calendar.add(Calendar.DAY_OF_YEAR, 1)
-                    }
-                }
-                ScheduleTask.REPEAT_WEEKDAYS -> {
-                    // 找到下一个工作日
-                    val today = calendar.get(Calendar.DAY_OF_WEEK)
-                    val base = baseTime ?: Calendar.getInstance()
-                    val startCheck = if (baseTime != null) {
-                        // 从基准时间之后找下一个
-                        base.add(Calendar.MINUTE, 1)
-                        base
-                    } else {
-                        if (!calendar.after(Calendar.getInstance())) {
-                            calendar.add(Calendar.DAY_OF_YEAR, 1)
-                        }
-                        calendar
-                    }
-                    findNextWeekday(startCheck)
-                    return startCheck
-                }
-                ScheduleTask.REPEAT_WEEKENDS -> {
-                    val base = baseTime ?: Calendar.getInstance()
-                    if (baseTime != null) {
-                        base.add(Calendar.MINUTE, 1)
-                        return findNextWeekend(base)
-                    } else {
-                        if (!calendar.after(Calendar.getInstance())) {
-                            calendar.add(Calendar.DAY_OF_YEAR, 1)
-                        }
-                        return findNextWeekend(calendar)
-                    }
-                }
-                ScheduleTask.REPEAT_CUSTOM -> {
-                    // customDays bitmask: 1=Mon, 2=Tue, 4=Wed, 8=Thu, 16=Fri, 32=Sat, 64=Sun
-                    val base = baseTime ?: Calendar.getInstance()
-                    val target = if (baseTime != null) {
-                        base.add(Calendar.MINUTE, 1)
-                        base
-                    } else {
-                        if (!calendar.after(Calendar.getInstance())) {
-                            calendar.add(Calendar.DAY_OF_YEAR, 1)
-                        }
-                        calendar
-                    }
-                    return findNextCustomDay(target, customDays)
-                }
-            }
-
-            return calendar
-        } catch (e: Exception) {
-            return null
-        }
-    }
-
-    private fun findNextWeekday(calendar: Calendar): Calendar {
-        while (calendar.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY ||
-               calendar.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY) {
-            calendar.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return calendar
-    }
-
-    private fun findNextWeekend(calendar: Calendar): Calendar {
-        while (calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SATURDAY &&
-               calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY) {
-            calendar.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return calendar
-    }
-
-    private fun findNextCustomDay(calendar: Calendar, customDays: Int): Calendar {
-        // Calendar.DAY_OF_WEEK: 1=Sun, 2=Mon, ... 7=Sat
-        // customDays bitmask: bit0=Mon, bit1=Tue, ... bit6=Sun
-        val dayOfWeekMap = intArrayOf(6, 0, 1, 2, 3, 4, 5) // index=Calendar.DAY_OF_WEEK-1 -> bit index
-
-        for (i in 0 until 7) {
-            val dayIndex = calendar.get(Calendar.DAY_OF_WEEK) - 1
-            val bitIndex = dayOfWeekMap[dayIndex]
-            if ((customDays and (1 shl bitIndex)) != 0) {
-                return calendar
-            }
-            calendar.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return calendar
-    }
-
-    private fun scheduleAlarm(task: ScheduleTask, isStart: Boolean, triggerTime: Calendar?) {
-        if (triggerTime == null) return
-
-        val intent = createIntent(task, isStart)
-        val pendingIntent = createPendingIntent(task.id, isStart, intent)
-
-        val alarmInfo = AlarmManager.AlarmClockInfo(
-            triggerTime.timeInMillis,
-            null
-        )
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setAlarmClock(alarmInfo, pendingIntent)
+            if (canScheduleExact()) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
             } else {
-                alarmManager.set(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerTime.timeInMillis,
-                    pendingIntent
-                )
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                AppLog.w(TAG, "无精确闹钟权限，$label 使用非精确闹钟（degraded=true）")
             }
         } catch (e: SecurityException) {
-            // 如果没有SCHEDULE_EXACT_ALARM权限，降级使用setAndAllowWhileIdle
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerTime.timeInMillis,
-                pendingIntent
-            )
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+            AppLog.w(TAG, "精确闹钟被拒绝，$label 降级（degraded=true）", e)
         }
     }
 
-    private fun createIntent(task: ScheduleTask, isStart: Boolean): Intent {
-        return Intent(context, ScheduleReceiver::class.java).apply {
-            action = if (isStart) ACTION_START_SCHEDULE else ACTION_STOP_SCHEDULE
-            putExtra(EXTRA_TASK_ID, task.id)
-            putExtra(EXTRA_SOURCE_ID, task.sourceId)
-            putExtra(EXTRA_SPEAKER_ID, task.speakerId ?: -1)
+    private fun startPendingIntent(taskId: Long): PendingIntent {
+        val intent = Intent(context, ScheduleReceiver::class.java).apply {
+            action = ACTION_START
+            data = android.net.Uri.parse("xiaomiradio://schedule/start/$taskId")
+            putExtra(EXTRA_TASK_ID, taskId)
         }
-    }
-
-    private fun createPendingIntent(taskId: Long, isStart: Boolean, intent: Intent): PendingIntent {
-        val requestCode = getRequestCode(taskId, isStart)
         return PendingIntent.getBroadcast(
             context,
-            requestCode,
+            startRequestCode(taskId),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun stopPendingIntent(taskId: Long): PendingIntent {
+        val intent = Intent(context, ScheduleReceiver::class.java).apply {
+            action = ACTION_STOP
+            data = android.net.Uri.parse("xiaomiradio://schedule/stop/$taskId")
+            putExtra(EXTRA_TASK_ID, taskId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            stopRequestCode(taskId),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

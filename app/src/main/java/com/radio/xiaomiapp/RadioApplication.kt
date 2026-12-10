@@ -1,38 +1,51 @@
 package com.radio.xiaomiapp
 
 import android.app.Application
+import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.config.AutoUpdateManager
 import com.radio.xiaomiapp.data.AppDatabase
-import com.radio.xiaomiapp.data.repository.RadioSourceRepository
-import com.radio.xiaomiapp.data.repository.ScheduleTaskRepository
-import com.radio.xiaomiapp.data.repository.SpeakerDeviceRepository
+import com.radio.xiaomiapp.data.repository.RadioStationRepository
+import com.radio.xiaomiapp.data.repository.ScheduleRepository
+import com.radio.xiaomiapp.data.repository.SpeakerRepository
+import com.radio.xiaomiapp.sources.SiteProviderRegistry
+import com.radio.xiaomiapp.scheduler.ScheduleScheduler
 
 /**
- * 应用入口类
- * version: 0.0.1
+ * 应用入口与服务定位器
+ * 版本：0.1.0
  */
 class RadioApplication : Application() {
 
     lateinit var database: AppDatabase
         private set
 
-    lateinit var radioSourceRepository: RadioSourceRepository
+    lateinit var stationRepository: RadioStationRepository
         private set
 
-    lateinit var speakerDeviceRepository: SpeakerDeviceRepository
+    lateinit var speakerRepository: SpeakerRepository
         private set
 
-    lateinit var scheduleTaskRepository: ScheduleTaskRepository
+    lateinit var scheduleRepository: ScheduleRepository
+        private set
+
+    lateinit var providerRegistry: SiteProviderRegistry
+        private set
+
+    lateinit var scheduleScheduler: ScheduleScheduler
         private set
 
     override fun onCreate() {
         super.onCreate()
+        AppLog.init(this)
+        AppLog.i("App", "启动 XiaomiRadio ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
 
-        // 初始化数据库
-        database = AppDatabase.getDatabase(this)
-
-        // 初始化Repository
-        radioSourceRepository = RadioSourceRepository(database.radioSourceDao())
-        speakerDeviceRepository = SpeakerDeviceRepository(database.speakerDeviceDao())
-        scheduleTaskRepository = ScheduleTaskRepository(database.scheduleTaskDao())
+        database = AppDatabase.get(this)
+        stationRepository = RadioStationRepository(database.radioStationDao())
+        speakerRepository = SpeakerRepository(database.speakerDeviceDao())
+        scheduleRepository = ScheduleRepository(database.scheduleTaskDao())
+        providerRegistry = SiteProviderRegistry()
+        scheduleScheduler = ScheduleScheduler(this, scheduleRepository)
+        scheduleScheduler.rescheduleAllAsync()
+        AutoUpdateManager(this).refreshIfDueAsync()
     }
 }

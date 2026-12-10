@@ -1,201 +1,152 @@
 package com.radio.xiaomiapp.ui.schedule
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuInflater
-import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.Spinner
+import android.widget.Toast
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
-import com.radio.xiaomiapp.data.entity.ScheduleTask
+import com.radio.xiaomiapp.RadioApplication
+import com.radio.xiaomiapp.core.util.TimeUtils
+import com.radio.xiaomiapp.databinding.FragmentScheduleBinding
 import com.radio.xiaomiapp.ui.ScheduleViewModel
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * 定时播放 Fragment
- * version: 0.0.1
+ * 定时任务列表页
+ * 版本：0.1.0
  */
 class ScheduleFragment : Fragment() {
 
+    private var _binding: FragmentScheduleBinding? = null
+    private val binding get() = _binding!!
+
     private lateinit var viewModel: ScheduleViewModel
-    private lateinit var recyclerView: RecyclerView
-    private lateinit var adapter: ScheduleTaskAdapter
-    private lateinit var emptyView: View
+    private lateinit var adapter: ScheduleCardAdapter
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setHasOptionsMenu(true)
-    }
-
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View? {
-        return inflater.inflate(R.layout.fragment_schedule, container, false)
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        _binding = FragmentScheduleBinding.inflate(inflater, container, false)
+        return binding.root
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
         viewModel = ViewModelProvider(requireActivity())[ScheduleViewModel::class.java]
 
-        recyclerView = view.findViewById(R.id.recycler_schedule)
-        emptyView = view.findViewById(R.id.view_empty)
+        adapter = ScheduleCardAdapter(
+            onToggle = { item, enabled -> viewModel.toggle(item.task, enabled) },
+            onEdit = { item -> openEditorById(item.task.id) },
+            onDelete = { item -> confirmDelete(item) }
+        )
+        binding.recyclerSchedule.layoutManager = LinearLayoutManager(requireContext())
+        binding.recyclerSchedule.adapter = adapter
+        binding.fabAddTask.setOnClickListener { openEditor(null, null) }
 
-        setupRecyclerView()
-        observeData()
-    }
-
-    private fun setupRecyclerView() {
-        adapter = ScheduleTaskAdapter(
-            onToggle = { task -> viewModel.toggleEnabled(task) },
-            onEdit = { task -> showEditDialog(task) },
-            onDelete = { task ->
-                MaterialAlertDialogBuilder(requireContext())
-                    .setMessage("删除定时任务 \"${task.name}\"？")
-                    .setPositiveButton(getString(R.string.common_delete)) { _, _ ->
-                        viewModel.deleteTask(task)
+        val scheduler = (requireActivity().application as RadioApplication).scheduleScheduler
+        if (!scheduler.canScheduleExact()) {
+            binding.tvAlarmTip.visibility = View.VISIBLE
+            binding.tvAlarmTip.setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        startActivity(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                .setData(Uri.parse("package:${requireContext().packageName}"))
+                        )
                     }
-                    .setNegativeButton(getString(R.string.common_cancel), null)
-                    .show()
+                }
             }
-        )
-        recyclerView.layoutManager = LinearLayoutManager(context)
-        recyclerView.adapter = adapter
+        } else {
+            binding.tvAlarmTip.visibility = View.GONE
+        }
+
+        observe()
     }
 
-    private fun observeData() {
+    private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.allTasks.collectLatest { tasks ->
-                adapter.submitList(tasks)
-                emptyView.visibility = if (tasks.isEmpty()) View.VISIBLE else View.GONE
-                recyclerView.visibility = if (tasks.isEmpty()) View.GONE else View.VISIBLE
-            }
-        }
-
-        viewModel.saved.observe(viewLifecycleOwner) { id ->
-            if (id != null) viewModel.markSavedHandled()
-        }
-
-        viewModel.error.observe(viewLifecycleOwner) { error ->
-            error?.let {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(getString(R.string.common_error))
-                    .setMessage(it)
-                    .setPositiveButton(getString(R.string.common_ok), null)
-                    .show()
-                viewModel.clearError()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    combine(
+                        viewModel.tasks,
+                        viewModel.stations,
+                        viewModel.devices
+                    ) { tasks, stations, devices ->
+                        val stationMap = stations.associateBy { it.id }
+                        val deviceMap = devices.associateBy { it.id }
+                        tasks.map { task ->
+                            val next = if (task.isEnabled) {
+                                TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays)
+                            } else null
+                            ScheduleItem(
+                                task = task,
+                                stationName = stationMap[task.sourceId]?.name,
+                                deviceName = task.speakerId?.let { deviceMap[it]?.name }
+                                    ?: getString(R.string.schedule_local),
+                                nextTriggerAt = next,
+                                lastResult = buildLastResult(task)
+                            )
+                        }
+                    }.collect { items ->
+                        adapter.submitList(items)
+                        val empty = items.isEmpty()
+                        binding.viewEmpty.visibility = if (empty) View.VISIBLE else View.GONE
+                        binding.recyclerSchedule.visibility = if (empty) View.GONE else View.VISIBLE
+                    }
+                }
+                launch {
+                    viewModel.message.collect { message ->
+                        if (!message.isNullOrBlank() && isAdded) {
+                            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+                            viewModel.consumeMessage()
+                        }
+                    }
+                }
             }
         }
     }
 
-    private fun showAddDialog() {
-        showEditDialog(null)
+    private fun buildLastResult(task: com.radio.xiaomiapp.data.entity.ScheduleTask): String {
+        val result = task.lastResult ?: getString(R.string.schedule_result_none)
+        return if (task.lastRunAt != null) {
+            "$result（${TimeUtils.formatDateTime(task.lastRunAt)}）"
+        } else {
+            result
+        }
     }
 
-    private fun showEditDialog(existingTask: ScheduleTask?) {
-        val dialogView = layoutInflater.inflate(R.layout.dialog_edit_schedule, null)
-        val etName = dialogView.findViewById<EditText>(R.id.et_name)
-        val btnStartTime = dialogView.findViewById<Button>(R.id.btn_start_time)
-        val btnStopTime = dialogView.findViewById<Button>(R.id.btn_stop_time)
-        val spinnerRepeat = dialogView.findViewById<Spinner>(R.id.spinner_repeat)
+    fun openEditor(stationId: Long?, deviceId: Long?) {
+        if (!isAdded) return
+        ScheduleEditorSheet.newInstance(taskId = 0, stationId = stationId ?: -1, deviceId = deviceId ?: -1)
+            .show(parentFragmentManager, "schedule_editor")
+    }
 
-        val startTime = existingTask?.startTime ?: "08:00"
-        val stopTime = existingTask?.stopTime ?: "08:30"
+    private fun openEditorById(taskId: Long) {
+        ScheduleEditorSheet.newInstance(taskId = taskId, stationId = -1, deviceId = -1)
+            .show(parentFragmentManager, "schedule_editor")
+    }
 
-        etName.setText(existingTask?.name ?: "")
-        btnStartTime.text = startTime
-        btnStopTime.text = stopTime
-
-        val repeatOptions = arrayOf(
-            getString(R.string.schedule_repeat_once),
-            getString(R.string.schedule_repeat_daily),
-            getString(R.string.schedule_repeat_weekdays),
-            getString(R.string.schedule_repeat_weekends),
-            getString(R.string.schedule_repeat_custom)
-        )
-        spinnerRepeat.adapter = android.widget.ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_dropdown_item,
-            repeatOptions
-        )
-        val repeatIndex = when (existingTask?.repeatMode) {
-            ScheduleTask.REPEAT_ONCE -> 0
-            ScheduleTask.REPEAT_DAILY -> 1
-            ScheduleTask.REPEAT_WEEKDAYS -> 2
-            ScheduleTask.REPEAT_WEEKENDS -> 3
-            ScheduleTask.REPEAT_CUSTOM -> 4
-            else -> 1
-        }
-        spinnerRepeat.setSelection(repeatIndex)
-
+    private fun confirmDelete(item: ScheduleItem) {
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(if (existingTask == null) getString(R.string.schedule_add) else getString(R.string.schedule_edit))
-            .setView(dialogView)
-            .setPositiveButton(getString(R.string.common_save)) { _, _ ->
-                val name = etName.text.toString().trim().ifEmpty { "定时播放" }
-                val repeatMode = when (spinnerRepeat.selectedItemPosition) {
-                    0 -> ScheduleTask.REPEAT_ONCE
-                    1 -> ScheduleTask.REPEAT_DAILY
-                    2 -> ScheduleTask.REPEAT_WEEKDAYS
-                    3 -> ScheduleTask.REPEAT_WEEKENDS
-                    4 -> ScheduleTask.REPEAT_CUSTOM
-                    else -> ScheduleTask.REPEAT_DAILY
-                }
-
-                val task = existingTask?.copy(
-                    name = name,
-                    startTime = btnStartTime.text.toString(),
-                    stopTime = btnStopTime.text.toString(),
-                    repeatMode = repeatMode,
-                    updatedAt = System.currentTimeMillis()
-                ) ?: ScheduleTask(
-                    name = name,
-                    sourceId = 1L,
-                    speakerId = null,
-                    startTime = btnStartTime.text.toString(),
-                    stopTime = btnStopTime.text.toString(),
-                    repeatMode = repeatMode
-                )
-
-                if (existingTask == null) {
-                    viewModel.insertTask(task)
-                } else {
-                    viewModel.updateTask(task)
-                }
-            }
-            .setNegativeButton(getString(R.string.common_cancel), null)
+            .setMessage(getString(R.string.schedule_delete_confirm, item.task.name))
+            .setPositiveButton(R.string.common_delete) { _, _ -> viewModel.delete(item.task) }
+            .setNegativeButton(R.string.common_cancel, null)
             .show()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        inflater.inflate(R.menu.menu_schedule, menu)
-        super.onCreateOptionsMenu(menu, inflater)
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            R.id.action_add -> {
-                showAddDialog()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
-    companion object {
-        fun newInstance(): ScheduleFragment = ScheduleFragment()
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
     }
 }

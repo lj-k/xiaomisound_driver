@@ -1,44 +1,89 @@
 # Changelog
 
-> 版本号：0.0.1
+> 版本号：0.1.0
+
+## 0.1.0 (2026-12-10) — 全量重构
+
+### 新增
+- 新建 `android-0.1` 分支并完成全量重构（单 Activity + 3 Tab，MVVM + Room + StateFlow）
+- 小爱音箱发现改为 SSDP + mDNS + UDP54321 三通道并行，扫描时持有 MulticastLock/WifiLock，失败给出分通道原因
+- 新增 DLNA/UPnP AVTransport 播放（SetAVTransportURI/Play/Stop/SetVolume），无需小米账号与 Token
+- 新增手机内嵌局域网 HTTP 中继（绑定 WiFi IP、随机 token、Range 透传、单客户端）
+- 新增 5 个站点数据源：WangRoyal、Pudone、RadioBunny、FM365、AiFM（AiFM 回退 RB 中文源并说明）
+- 电台筛选：地区/语言/风格/连接状态/来源 5 个下拉 + 收藏 + 搜索，AND 组合、可清空、结果数
+- 电台点击→播放器自动播放并同步当前电台；播放器“选择电台”进入选择模式
+- “添加为定时任务”预填当前电台与输出设备；定时选台弹窗支持搜索/筛选
+- 定时卡片展示名称、电台、设备、起止时间、重复规则、启用、下次触发、最近执行结果
+- 运行日志：内存环形缓冲 + 文件滚动 + 崩溃捕获 + 一键导出分享
+- 桌面小组件（4x1 / 2x2 自适应）+ 澎湃OS 焦点通知参数（可降级）
+- Room v2 迁移（1→2）：增量加列、重复 streamUrl 去重、定时引用重定向、唯一索引
+
+### 修复
+- 版本号与代码联动：versionCode=100 / versionName=0.1.0，文档与 Changelog 同步
+- 顶部标题与状态栏冲突：edge-to-edge + WindowInsets，标题不再进入状态栏
+- 右上角菜单空白：菜单改为 Activity 统一管理，按 Tab 注入且全部可点击
+- 点击电台闪退：播放流程统一异常捕获、sessionId 防竞态、错误提示不崩溃
+- 播放页选择电台按钮无效：改为跳转电台源选择模式并回传播放
+- 定时新增默认 sourceId=1 的错误：改为显式选台/预填
+- 定时时间计算：仅一次/工作日/周末/自定义/跨天停止修正并有单元测试
+
+### 构建与发布
+- 工具链：Gradle 8.14 + AGP 8.13.2 + Kotlin 2.2.0 + KSP 2.2.0-2.0.2 + JDK17
+- compileSdk/targetSdk=36（Android 16），minSdk=24
+- R8 混淆 + 资源收缩，release APK 约 3.1MB（0.0.1 为 8.0MB）
+- 签名：RSA 2048（`app/release-key.jks`，不进入版本库）
+- 单元测试 26 项通过（含 Room 1→2 迁移 SQL 验证）
+- 接入 MediaSessionCompat + MediaStyle 通知；新增 AudioFocusManager（DLNA）
+
+### 文档
+- 新增 `doc/refactor/06_性能优化方案.md`（0.1.0）：性能目标、基线方法与证据、12类瓶颈、19项分级优化、APK结构预算、真机矩阵与回归门禁
+- 新增 `doc/refactor/06_评审报告_测试方案.md`（0.1.0）：7项指定议题评审（0通过/5部分/2不通过）、G1~G11覆盖缺口、19项必修（PF-1~PF-10、T-1~T-9）
+
+### 已知问题
+- DLNA 需在“小爱音箱 App”开启 DLNA，部分型号（Play/万能遥控版）官方不支持
+- HLS 流回退手机本地播放
+- SHOUTcast 公共 API 404，已移除
+- 未接入 MediaSession；无真机自动化测试
+- 覆盖安装需与旧版相同签名；旧密钥未入库
+
+## 0.0.2 (2026-12-10)
+### 需求变更
+- 记录用户 2026-12-10 提出的 12 项缺陷/需求与全量重构要求
+- 新增 5 个网络电台站点数据源需求
+- 明确 Android 16（API 36）与澎湃OS3 优化、APK 体积、GitHub Release 要求
 
 ## 0.0.1 (2026-12-09)
 ### 新增功能
-- 初始化Android项目结构（Kotlin + Gradle 8.5 + Room）
-- 创建android-dev开发分支
-- 搭建Room数据库（radio_sources, speaker_devices, schedule_tasks三张表）
+- 初始化 Android 项目结构（Kotlin + Gradle 8.5 + Room）
+- 创建 android-dev 开发分支
+- 搭建 Room 数据库（radio_sources, speaker_devices, schedule_tasks 三张表）
 - 实现局域网小爱音箱自动发现（Android NsdManager mDNS）
-- 实现MiIO协议客户端（UDP握手、AES-CBC加密、play_url/stop/set_volume方法）
-- 实现统一播放器（本地Media3 ExoPlayer + 小爱音箱MiIO播放）
+- 实现 MiIO 协议客户端（UDP 握手、AES-CBC 加密、play_url/stop/set_volume 方法）
+- 实现统一播放器（本地 Media3 ExoPlayer + 小爱音箱 MiIO 播放）
 - 实现前台播放服务（PlaybackService + 通知栏控制）
 - 实现音频源在线获取（Radio Browser API、SHOUTcast API）
-- 实现播放列表解析（m3u/m3u8/pls格式）
+- 实现播放列表解析（m3u/m3u8/pls 格式）
 - 实现批量连接可行性检测
 - 实现定时播放调度（AlarmManager + BootReceiver）
-- 实现底部三标签导航UI（音频源/播放器/定时）
-- 创建完整ViewModel层和Adapter层
-- 添加Material Components主题（小米橙色主色调）
+- 实现底部三标签导航 UI（音频源/播放器/定时）
+- 创建完整 ViewModel 层和 Adapter 层
+- 添加 Material Components 主题（小米橙色主色调）
 
 ### Release 构建
 - 构建工具链：Gradle 8.5 + AGP 8.2.2 + Kotlin 1.9.22
-- 目标SDK：34 (Android 14)
-- 最低SDK：24 (Android 7.0)
-- Release APK大小：8.0MB
+- 目标 SDK：34 (Android 14)
+- 最低 SDK：24 (Android 7.0)
+- Release APK 大小：8.0MB
 - 签名：RSA 2048-bit（自签名）
-- 构建配置：minifyEnabled=false, shrinkResources=false
 - 输出路径：app/build/outputs/apk/release/app-release.apk
 
 ### 构建过程修复
-- 解决外部依赖解析问题（javax.jmdns、MiIO、Glide、kotlinx-coroutines-play-services），移除不可用库改用自研实现
-- 解决Kotlin DSL Properties引用问题
-- 解决Material Components OnItemSelectedListener接口引用问题
-- 解决ConstraintLayout NotSibling约束问题
-- 解决Kotlin Flow.observe()不存在问题，改用lifecycleScope + collectLatest
-- 解决Compose Runtime缺失问题，移除Compose feature
-- 优化Gradle内存配置（-Xmx1024m, --max-workers=1）适配沙箱环境
+- 解决外部依赖解析问题，移除不可用库改用自研实现
+- 解决 Kotlin DSL、Material、ConstraintLayout、Flow、Compose 相关编译问题
+- 优化 Gradle 内存配置适配沙箱环境
 
 ### 已知限制
-- MiIO Token需用户手动填写，暂无自动获取方案
+- MiIO Token 需用户手动填写，本地 play_url 实际不可用
 - 首次运行需授予位置/附近设备/通知权限
-- Android 12+需在系统设置中允许"精确闹钟"权限
-- Release版本未启用ProGuard/R8代码收缩（构建环境限制）
+- Android 12+ 需允许精确闹钟
+- Release 未启用 R8 代码收缩
