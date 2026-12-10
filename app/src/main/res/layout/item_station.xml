@@ -74,7 +74,7 @@
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="@string/action_add_schedule"
+        android:contentDescription="@string/action_more"
         android:src="@drawable/ic_more_vert" />
 
 </LinearLayout>

@@ -13,7 +13,7 @@ import com.radio.xiaomiapp.ui.MainActivity
 
 /**
  * 桌面小组件（4x1 与 2x2 两个 Provider，共用渲染逻辑）
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 open class RadioWidgetProvider : AppWidgetProvider() {
 
@@ -21,6 +21,7 @@ open class RadioWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_TOGGLE = "com.radio.xiaomiapp.widget.TOGGLE"
         const val ACTION_WIDGET_STOP = "com.radio.xiaomiapp.widget.STOP"
         const val ACTION_WIDGET_PLAY = "com.radio.xiaomiapp.widget.PLAY"
+        const val ACTION_WIDGET_SCHEDULE = "com.radio.xiaomiapp.widget.SCHEDULE"
 
         fun updateAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -83,10 +84,10 @@ open class RadioWidgetProvider : AppWidgetProvider() {
                 )
             )
             views.setOnClickPendingIntent(
-                R.id.widget_play,
+                R.id.widget_schedule,
                 PendingIntent.getBroadcast(
                     context, 13,
-                    Intent(context, RadioWidgetProvider::class.java).apply { action = ACTION_WIDGET_PLAY },
+                    Intent(context, RadioWidgetProvider::class.java).apply { action = ACTION_WIDGET_SCHEDULE },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
@@ -95,12 +96,31 @@ open class RadioWidgetProvider : AppWidgetProvider() {
 
         fun handleAction(context: Context, intent: Intent) {
             when (intent.action) {
-                ACTION_WIDGET_TOGGLE -> PlaybackService.toggle(context)
+                ACTION_WIDGET_TOGGLE -> {
+                    val snapshot = WidgetStateStore.read(context)
+                    val idle = snapshot.status == "IDLE" || snapshot.status == "ERROR"
+                    if (idle && snapshot.stationId > 0) {
+                        // 空闲时“播放/暂停”= 续播上次电台（含输出设备）
+                        PlaybackService.play(
+                            context,
+                            snapshot.stationId,
+                            snapshot.deviceId.takeIf { it > 0 },
+                            snapshot.volume
+                        )
+                    } else {
+                        PlaybackService.toggle(context)
+                    }
+                }
                 ACTION_WIDGET_STOP -> PlaybackService.stop(context)
                 ACTION_WIDGET_PLAY -> {
                     val snapshot = WidgetStateStore.read(context)
                     if (snapshot.stationId > 0) {
-                        PlaybackService.play(context, snapshot.stationId, null)
+                        PlaybackService.play(
+                            context,
+                            snapshot.stationId,
+                            snapshot.deviceId.takeIf { it > 0 },
+                            snapshot.volume
+                        )
                     } else {
                         context.startActivity(
                             Intent(context, MainActivity::class.java)
@@ -108,6 +128,16 @@ open class RadioWidgetProvider : AppWidgetProvider() {
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     }
+                }
+                ACTION_WIDGET_SCHEDULE -> {
+                    // RemoteViews 无法直接编辑表单：打开 App 定时页并自动弹出新建窗口，
+                    // 当前播放的电台/设备会自动预填
+                    context.startActivity(
+                        Intent(context, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_SCHEDULE)
+                            .putExtra(MainActivity.EXTRA_NEW_SCHEDULE, true)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    )
                 }
             }
             updateAll(context)
@@ -123,7 +153,8 @@ open class RadioWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
-            ACTION_WIDGET_TOGGLE, ACTION_WIDGET_STOP, ACTION_WIDGET_PLAY -> handleAction(context, intent)
+            ACTION_WIDGET_TOGGLE, ACTION_WIDGET_STOP, ACTION_WIDGET_PLAY,
+            ACTION_WIDGET_SCHEDULE -> handleAction(context, intent)
         }
     }
 }

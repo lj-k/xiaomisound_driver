@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务新增/编辑
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class ScheduleEditorSheet : DialogFragment() {
 
@@ -34,6 +34,20 @@ class ScheduleEditorSheet : DialogFragment() {
         private const val ARG_TASK_ID = "task_id"
         private const val ARG_STATION_ID = "station_id"
         private const val ARG_DEVICE_ID = "device_id"
+
+        private const val KEY_DRAFT = "draft"
+        private const val KEY_STATION_ID = "d_station_id"
+        private const val KEY_STATION_NAME = "d_station_name"
+        private const val KEY_SPEAKER_ID = "d_speaker_id"
+        private const val KEY_SPEAKER_NAME = "d_speaker_name"
+        private const val KEY_START = "d_start"
+        private const val KEY_STOP = "d_stop"
+        private const val KEY_REPEAT = "d_repeat"
+        private const val KEY_DAYS = "d_days"
+        private const val KEY_USER_DEVICE = "d_user_device"
+        private const val KEY_NAME = "d_name"
+        private const val KEY_ENABLED = "d_enabled"
+        private const val KEY_VOLUME = "d_volume"
 
         fun newInstance(taskId: Long, stationId: Long, deviceId: Long): ScheduleEditorSheet =
             ScheduleEditorSheet().apply {
@@ -61,6 +75,7 @@ class ScheduleEditorSheet : DialogFragment() {
     private var customDays = 0
     private var initialized = false
     private var userChoseDevice = false
+    private var saving = false
 
     private val repeatLabels by lazy {
         arrayOf(
@@ -85,19 +100,31 @@ class ScheduleEditorSheet : DialogFragment() {
         setupRepeat()
         setupChips()
         setupListeners()
+        setupPickers()
 
+        val restored = restoreDraft(savedInstanceState)
         if (taskId > 0) {
-            viewLifecycleOwner.lifecycleScope.launch {
-                viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    viewModel.tasks.collect { tasks ->
-                        val task = tasks.firstOrNull { it.id == taskId }
-                        if (task != null && !initialized) {
-                            applyTask(task)
-                            initialized = true
+            // 先同步尝试取已有任务，保证旋转后编辑不会退化为“新增”
+            viewModel.tasks.value.firstOrNull { it.id == taskId }?.let { editingTask = it }
+            if (!restored) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        viewModel.tasks.collect { tasks ->
+                            val task = tasks.firstOrNull { it.id == taskId }
+                            if (task != null) {
+                                if (editingTask == null) editingTask = task
+                                if (!initialized) {
+                                    applyTask(task)
+                                    initialized = true
+                                }
+                            }
                         }
                     }
                 }
             }
+            if (restored) initialized = editingTask != null
+        } else if (restored) {
+            initialized = true
         } else {
             prefillFromPlayer()
             updateStationLabel()
@@ -137,6 +164,81 @@ class ScheduleEditorSheet : DialogFragment() {
                 }
             }
         }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.message.collect { message ->
+                    if (!message.isNullOrBlank()) {
+                        saving = false
+                        _binding?.btnSave?.isEnabled = true
+                        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                        viewModel.consumeMessage()
+                    }
+                }
+            }
+        }
+    }
+
+    /** 选台使用 FragmentResult 回传，避免旋转/重建后回调丢失 */
+    private fun setupPickers() {
+        parentFragmentManager.setFragmentResultListener(
+            StationPickerDialog.RESULT_KEY,
+            viewLifecycleOwner
+        ) { _, bundle ->
+            val id = bundle.getLong(StationPickerDialog.KEY_STATION_ID, -1)
+            val name = bundle.getString(StationPickerDialog.KEY_STATION_NAME).orEmpty()
+            if (id > 0) {
+                stationId = id
+                stationName = name
+                updateStationLabel()
+                if (binding.etName.text.isNullOrBlank()) {
+                    binding.etName.setText("${name.ifBlank { "定时" }} 定时播放")
+                }
+            }
+        }
+    }
+
+    private fun saveDraft(outState: Bundle) {
+        outState.putBoolean(KEY_DRAFT, true)
+        outState.putLong(KEY_STATION_ID, stationId)
+        outState.putString(KEY_STATION_NAME, stationName)
+        outState.putLong(KEY_SPEAKER_ID, speakerId ?: -1L)
+        outState.putString(KEY_SPEAKER_NAME, speakerName)
+        outState.putString(KEY_START, startTime)
+        outState.putString(KEY_STOP, stopTime)
+        outState.putString(KEY_REPEAT, repeatMode)
+        outState.putInt(KEY_DAYS, customDays)
+        outState.putBoolean(KEY_USER_DEVICE, userChoseDevice)
+        outState.putString(KEY_NAME, binding.etName.text?.toString().orEmpty())
+        outState.putBoolean(KEY_ENABLED, binding.switchEnabled.isChecked)
+        outState.putInt(KEY_VOLUME, binding.seekVolume.progress)
+    }
+
+    private fun restoreDraft(saved: Bundle?): Boolean {
+        if (saved == null || !saved.getBoolean(KEY_DRAFT, false)) return false
+        stationId = saved.getLong(KEY_STATION_ID, -1)
+        stationName = saved.getString(KEY_STATION_NAME).orEmpty()
+        speakerId = saved.getLong(KEY_SPEAKER_ID, -1L).takeIf { it > 0 }
+        speakerName = saved.getString(KEY_SPEAKER_NAME) ?: "手机本地"
+        startTime = saved.getString(KEY_START) ?: "08:00"
+        stopTime = saved.getString(KEY_STOP) ?: "08:30"
+        repeatMode = saved.getString(KEY_REPEAT) ?: ScheduleTask.REPEAT_DAILY
+        customDays = saved.getInt(KEY_DAYS, 0)
+        userChoseDevice = saved.getBoolean(KEY_USER_DEVICE, false)
+        binding.etName.setText(saved.getString(KEY_NAME).orEmpty())
+        binding.switchEnabled.isChecked = saved.getBoolean(KEY_ENABLED, true)
+        binding.seekVolume.progress = saved.getInt(KEY_VOLUME, 50)
+        binding.btnStartTime.text = startTime
+        binding.btnStopTime.text = stopTime
+        selectRepeat(repeatMode)
+        applyChips(customDays)
+        updateStationLabel()
+        updateDeviceLabel()
+        return true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (_binding != null) saveDraft(outState)
+        super.onSaveInstanceState(outState)
     }
 
     private fun prefillFromPlayer() {
@@ -247,16 +349,7 @@ class ScheduleEditorSheet : DialogFragment() {
     }
 
     private fun pickStation() {
-        val dialog = StationPickerDialog()
-        dialog.onPick = { station ->
-            stationId = station.id
-            stationName = station.name
-            updateStationLabel()
-            if (binding.etName.text.isNullOrBlank()) {
-                binding.etName.setText("${station.name} 定时播放")
-            }
-        }
-        dialog.show(parentFragmentManager, "station_picker")
+        StationPickerDialog().show(parentFragmentManager, "station_picker")
     }
 
     private fun pickDevice() {
@@ -318,6 +411,11 @@ class ScheduleEditorSheet : DialogFragment() {
     }
 
     private fun save() {
+        if (saving) return
+        if (taskId > 0 && editingTask == null) {
+            Toast.makeText(requireContext(), "任务加载中，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (stationId <= 0) {
             Toast.makeText(requireContext(), "请选择电台", Toast.LENGTH_SHORT).show()
             return
@@ -338,6 +436,13 @@ class ScheduleEditorSheet : DialogFragment() {
             .ifBlank { "${stationName.ifBlank { "定时" }} 定时播放" }
         val enabled = binding.switchEnabled.isChecked
         val volume = binding.seekVolume.progress
+        val next = if (enabled) {
+            TimeUtils.nextStart(startTime, repeatMode, customDays)
+        } else null
+        if (enabled && repeatMode == ScheduleTask.REPEAT_ONCE && next == null) {
+            Toast.makeText(requireContext(), "仅一次任务的时间已过去，请调整开始时间", Toast.LENGTH_LONG).show()
+            return
+        }
 
         val task = (editingTask ?: ScheduleTask(name = name, sourceId = stationId, startTime = startTime, stopTime = stopTime))
             .copy(
@@ -353,17 +458,16 @@ class ScheduleEditorSheet : DialogFragment() {
                 updatedAt = System.currentTimeMillis()
             )
 
-        viewModel.save(task) { id ->
-            val next = if (enabled) {
-                TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays)
-            } else null
+        saving = true
+        binding.btnSave.isEnabled = false
+        viewModel.save(task) { _ ->
             val text = if (next != null) {
                 getString(R.string.schedule_saved_fmt, TimeUtils.formatDateTime(next))
             } else {
                 getString(R.string.common_save)
             }
             Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()
-            dismiss()
+            dismissAllowingStateLoss()
         }
     }
 

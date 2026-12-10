@@ -7,12 +7,13 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 音箱仓库
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class SpeakerRepository(private val dao: SpeakerDeviceDao) {
 
     fun observeAll(): Flow<List<SpeakerDevice>> = dao.observeAll()
     fun observeDefault(): Flow<SpeakerDevice?> = dao.observeDefault()
+    suspend fun count(): Int = dao.count()
     suspend fun getDefault(): SpeakerDevice? = dao.getDefaultSync()
     suspend fun getById(id: Long): SpeakerDevice? = dao.getById(id)
 

@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 音频源列表页
- * 版本：0.1.1
+ * 版本：0.1.2
  */
 class SourcesFragment : Fragment() {
 
@@ -350,7 +350,8 @@ class SourcesFragment : Fragment() {
                 true
             }
             R.id.action_check_all -> {
-                viewModel.checkAll(viewModel.allStations.value)
+                // 只检测当前筛选结果，避免用户筛选后仍检测全部
+                viewModel.checkAll(viewModel.filtered.value)
                 true
             }
             R.id.action_site_update -> {

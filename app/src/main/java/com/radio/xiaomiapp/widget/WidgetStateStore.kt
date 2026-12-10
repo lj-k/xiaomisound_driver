@@ -5,7 +5,7 @@ import com.radio.xiaomiapp.player.PlayerStateHolder
 
 /**
  * 小组件状态快照（跨进程/进程重建可用）
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 object WidgetStateStore {
 
@@ -14,6 +14,7 @@ object WidgetStateStore {
     data class Snapshot(
         val stationId: Long = -1,
         val stationName: String = "",
+        val deviceId: Long = -1,
         val deviceName: String = "",
         val status: String = "IDLE",
         val volume: Int = 50
@@ -23,6 +24,7 @@ object WidgetStateStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong("stationId", state.stationId)
             .putString("stationName", state.stationName)
+            .putLong("deviceId", state.deviceId)
             .putString("deviceName", state.deviceName)
             .putString("status", state.status.name)
             .putInt("volume", state.volume)
@@ -34,10 +36,17 @@ object WidgetStateStore {
         return Snapshot(
             stationId = prefs.getLong("stationId", -1),
             stationName = prefs.getString("stationName", "").orEmpty(),
+            deviceId = prefs.getLong("deviceId", -1),
             deviceName = prefs.getString("deviceName", "").orEmpty(),
             status = prefs.getString("status", "IDLE").orEmpty(),
             volume = prefs.getInt("volume", 50)
         )
+    }
+
+    /** 重启/服务销毁后把状态复位为空闲，避免桌面显示“播放中” */
+    fun resetToIdle(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString("status", "IDLE").putString("deviceName", "").apply()
     }
 
     fun statusText(status: String): String = when (status) {

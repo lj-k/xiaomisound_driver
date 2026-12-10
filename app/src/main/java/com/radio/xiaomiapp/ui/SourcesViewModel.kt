@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 电台源 ViewModel
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class SourcesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -153,7 +153,10 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
     // ============ 在线获取 ============
 
     fun fetchOnline(kind: FetchKind) {
-        if (_busy.value) return
+        if (_busy.value) {
+            _message.value = "正在更新中，请稍候"
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _busy.value = true
             try {
@@ -187,7 +190,10 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
     // ============ 站点更新 ============
 
     fun updateSites(providerIds: List<String>, onDone: (String) -> Unit) {
-        if (_busy.value) return
+        if (_busy.value) {
+            _message.value = "正在更新中，请稍候"
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _busy.value = true
             val details = mutableListOf<String>()

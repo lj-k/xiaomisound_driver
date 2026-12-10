@@ -9,6 +9,18 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
+    <!-- 局域网设备发现（SSDP/mDNS 在 Android 13+ 需要 NEARBY_WIFI_DEVICES） -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+
     <!-- 前台播放服务 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -70,6 +82,7 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
@@ -86,6 +99,7 @@
                 <action android:name="com.radio.xiaomiapp.widget.TOGGLE" />
                 <action android:name="com.radio.xiaomiapp.widget.STOP" />
                 <action android:name="com.radio.xiaomiapp.widget.PLAY" />
+                <action android:name="com.radio.xiaomiapp.widget.SCHEDULE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -100,6 +114,7 @@
                 <action android:name="com.radio.xiaomiapp.widget.TOGGLE" />
                 <action android:name="com.radio.xiaomiapp.widget.STOP" />
                 <action android:name="com.radio.xiaomiapp.widget.PLAY" />
+                <action android:name="com.radio.xiaomiapp.widget.SCHEDULE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

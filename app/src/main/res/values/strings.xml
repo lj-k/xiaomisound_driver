@@ -56,6 +56,7 @@
     <string name="action_play">播放</string>
     <string name="action_check">检测连接</string>
     <string name="action_favorite">收藏</string>
+    <string name="action_more">更多操作</string>
 
     <!-- 添加电台 -->
     <string name="add_station_title">添加电台</string>
@@ -144,6 +145,7 @@
     <string name="schedule_pick_station">选择音频源</string>
     <string name="schedule_empty">还没有定时任务\n点击右下角添加，或从播放器“加为定时”创建</string>
     <string name="schedule_exact_alarm_tip">未授予精确闹钟权限，定时可能有延迟。点此授权</string>
+    <string name="action_background_settings">后台运行/自启动设置</string>
     <string name="schedule_no_station">音频源已删除，请重新选择</string>
     <string name="schedule_saved_fmt">已保存，下次触发：%1$s</string>
     <string name="schedule_invalid_time">停止时间无效</string>

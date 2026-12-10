@@ -4,7 +4,7 @@ import com.radio.xiaomiapp.data.entity.RadioStation
 
 /**
  * 电台筛选引擎与动态分面统计（纯函数，便于单元测试）
- * 版本：0.1.1
+ * 版本：0.1.2
  */
 data class StationFilter(
     val query: String = "",
@@ -67,7 +67,7 @@ object StationFacets {
             if (station.connectionStatus != filter.status) return false
         }
         if (ignore != Dimension.PROVIDER && filter.provider != null) {
-            if (station.source != filter.provider) return false
+            if (!station.source.equals(filter.provider, ignoreCase = true)) return false
         }
         if (filter.favoritesOnly && !station.isFavorite) return false
         val query = filter.query.trim()

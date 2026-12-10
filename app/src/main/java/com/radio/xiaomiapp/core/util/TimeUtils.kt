@@ -5,7 +5,7 @@ import java.util.Calendar
 
 /**
  * 定时时间计算工具
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 object TimeUtils {
 
@@ -22,10 +22,10 @@ object TimeUtils {
     private val WEEKEND_MASK = DAY_SAT or DAY_SUN
 
     fun parseTime(value: String): Pair<Int, Int>? {
-        val parts = value.split(":")
+        val parts = value.trim().split(":")
         if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
+        val hour = parts[0].trim().toIntOrNull() ?: return null
+        val minute = parts[1].trim().toIntOrNull() ?: return null
         if (hour !in 0..23 || minute !in 0..59) return null
         return hour to minute
     }

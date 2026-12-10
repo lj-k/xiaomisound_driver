@@ -46,12 +46,12 @@
         android:orientation="horizontal">
 
         <ImageButton
-            android:id="@+id/widget_play"
+            android:id="@+id/widget_schedule"
             android:layout_width="34dp"
             android:layout_height="34dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="播放"
-            android:src="@android:drawable/ic_media_play" />
+            android:contentDescription="新建定时任务"
+            android:src="@android:drawable/ic_menu_recent_history" />
 
         <ImageButton
             android:id="@+id/widget_toggle"

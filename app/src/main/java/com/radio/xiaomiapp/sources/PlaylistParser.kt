@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * M3U / PLS 播放列表解析与地址解析
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 object PlaylistParser {
 
@@ -28,11 +28,13 @@ object PlaylistParser {
 
     /** 解析播放列表文本 */
     fun parse(content: String, baseUrl: String = ""): List<Entry> {
-        val trimmed = content.trim()
+        // 去掉 UTF-8 BOM，否则首行 #EXTM3U 无法识别
+        val normalized = content.removePrefix("\uFEFF")
+        val trimmed = normalized.trim()
         return when {
-            trimmed.startsWith("#EXTM3U") -> parseM3u(content, baseUrl)
-            trimmed.contains("[playlist]", true) -> parsePls(content, baseUrl)
-            else -> parsePlain(content, baseUrl)
+            trimmed.startsWith("#EXTM3U", true) -> parseM3u(normalized, baseUrl)
+            trimmed.contains("[playlist]", true) -> parsePls(normalized, baseUrl)
+            else -> parsePlain(normalized, baseUrl)
         }
     }
 
@@ -61,8 +63,8 @@ object PlaylistParser {
                     name = line.substringAfter(',', "").trim().ifBlank { null }
                 }
                 line.startsWith("#") || line.isEmpty() -> Unit
-                line.startsWith("http", true) || line.startsWith("rtmp", true) ||
-                    line.startsWith("rtsp", true) || line.startsWith("/") -> {
+                else -> {
+                    // 非注释行都可能是流地址：绝对 URL 或相对路径
                     val resolved = absolutize(baseUrl, line)
                     if (resolved != null) result += Entry(name, resolved)
                     name = null
@@ -75,15 +77,24 @@ object PlaylistParser {
     private fun parsePls(content: String, baseUrl: String): List<Entry> {
         val files = LinkedHashMap<Int, String>()
         val titles = mutableMapOf<Int, String>()
+        val keyRegex = Regex("^(file|title)(\\d+)$", RegexOption.IGNORE_CASE)
         content.lineSequence().forEach { raw ->
             val line = raw.trim()
-            val index = line.substringBefore('=').removePrefix("File").removePrefix("file")
-                .removePrefix("Title").removePrefix("title").toIntOrNull() ?: return@forEach
-            val value = line.substringAfter('=', "").trim()
-            if (line.startsWith("File", true)) files[index] = value
-            if (line.startsWith("Title", true)) titles[index] = value
+            if (line.isEmpty() || line.startsWith("#")) return@forEach
+            val eq = line.indexOf('=')
+            if (eq <= 0) return@forEach
+            val key = line.substring(0, eq).trim()
+            val value = line.substring(eq + 1).trim()
+            val match = keyRegex.find(key) ?: return@forEach
+            val index = match.groupValues[2].toIntOrNull() ?: return@forEach
+            if (match.groupValues[1].equals("file", ignoreCase = true)) {
+                if (value.isNotEmpty()) files[index] = value
+            } else {
+                titles[index] = value
+            }
         }
         return files.mapNotNull { (index, path) ->
+            if (path.isBlank()) return@mapNotNull null
             absolutize(baseUrl, path)?.let { Entry(titles[index], it) }
         }
     }

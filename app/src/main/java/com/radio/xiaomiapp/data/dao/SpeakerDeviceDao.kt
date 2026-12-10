@@ -11,13 +11,16 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 音箱设备 DAO
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 @Dao
 interface SpeakerDeviceDao {
 
     @Query("SELECT * FROM speaker_devices ORDER BY isDefault DESC, name ASC")
     fun observeAll(): Flow<List<SpeakerDevice>>
+
+    @Query("SELECT COUNT(*) FROM speaker_devices")
+    suspend fun count(): Int
 
     @Query("SELECT * FROM speaker_devices WHERE isDefault = 1 LIMIT 1")
     fun observeDefault(): Flow<SpeakerDevice?>

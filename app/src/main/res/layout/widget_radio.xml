@@ -60,10 +60,10 @@
         android:src="@android:drawable/ic_menu_close_clear_cancel" />
 
     <ImageButton
-        android:id="@+id/widget_play"
+        android:id="@+id/widget_schedule"
         android:layout_width="38dp"
         android:layout_height="38dp"
         android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="播放"
-        android:src="@android:drawable/ic_media_play" />
+        android:contentDescription="新建定时任务"
+        android:src="@android:drawable/ic_menu_recent_history" />
 </LinearLayout>

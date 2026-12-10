@@ -15,7 +15,7 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 
 /**
  * 定时任务卡片
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 data class ScheduleItem(
     val task: ScheduleTask,
@@ -64,8 +64,13 @@ class ScheduleCardAdapter(
             )
             device.text = "${itemView.context.getString(R.string.schedule_device)}：${item.deviceName}"
             time.text = "${task.startTime} - ${task.stopTime}"
-            repeat.text = "${itemView.context.getString(R.string.schedule_repeat)}：" +
-                TimeUtils.describeRepeat(task.repeatMode, task.customDays)
+            repeat.text = buildString {
+                append(itemView.context.getString(R.string.schedule_repeat))
+                append("：")
+                append(TimeUtils.describeRepeat(task.repeatMode, task.customDays))
+                append(" · 音量 ").append(task.volume).append("%")
+                if (!task.isEnabled) append(" · 已停用")
+            }
             next.text = if (item.nextTriggerAt != null) {
                 "${itemView.context.getString(R.string.schedule_next)}：" +
                     TimeUtils.formatDateTime(item.nextTriggerAt)
@@ -74,6 +79,7 @@ class ScheduleCardAdapter(
             }
             last.text = "${itemView.context.getString(R.string.schedule_last)}：${item.lastResult}"
 
+            switch.contentDescription = task.name + " 启用开关"
             switch.setOnCheckedChangeListener(null)
             switch.isChecked = task.isEnabled
             switch.setOnCheckedChangeListener { _, isChecked -> onToggle(item, isChecked) }

@@ -7,7 +7,7 @@ import java.sql.DriverManager
 
 /**
  * Room 1→2 迁移 SQL 的 JVM 验证（SQLite JDBC）
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class DatabaseMigrationTest {
 
@@ -126,6 +126,55 @@ class DatabaseMigrationTest {
                 ).use { rs ->
                     rs.next()
                     assertTrue(rs.getInt(1) > 0)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun migration_keepsSpeakerDeviceAndNullNewColumns() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            createV1(conn)
+            conn.createStatement().use { st ->
+                st.execute(
+                    "INSERT INTO speaker_devices (id,name,ipAddress,port,token,isOnline,isDefault,discoveredBy,createdAt) " +
+                        "VALUES (1,'小爱音箱','192.168.1.5',54321,'',1,1,'manual',1)"
+                )
+                DatabaseMigrations.SQL_1_2.forEach { sql -> st.execute(sql) }
+            }
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT name, dlnaControlUrl, udn, lastSeenAt FROM speaker_devices WHERE id=1")
+                    .use { rs ->
+                        rs.next()
+                        assertEquals("小爱音箱", rs.getString("name"))
+                        assertEquals(null, rs.getString("dlnaControlUrl"))
+                        assertEquals(null, rs.getString("udn"))
+                        assertEquals(0L, rs.getLong("lastSeenAt"))
+                    }
+            }
+        }
+    }
+
+    @Test
+    fun migration_urlCaseDiff_notMerged() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            createV1(conn)
+            conn.createStatement().use { st ->
+                st.execute("DELETE FROM radio_sources")
+                st.execute(
+                    "INSERT INTO radio_sources (id,name,streamUrl,source,isFavorite,connectionStatus,createdAt,updatedAt) " +
+                        "VALUES (10,'小写','http://a/1.mp3','manual',0,'UNTESTED',1,1)"
+                )
+                st.execute(
+                    "INSERT INTO radio_sources (id,name,streamUrl,source,isFavorite,connectionStatus,createdAt,updatedAt) " +
+                        "VALUES (11,'大写','HTTP://A/1.MP3','manual',0,'UNTESTED',1,1)"
+                )
+                DatabaseMigrations.SQL_1_2.forEach { sql -> st.execute(sql) }
+            }
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT COUNT(*) FROM radio_sources").use { rs ->
+                    rs.next()
+                    assertEquals(2, rs.getInt(1))
                 }
             }
         }

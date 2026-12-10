@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务触发接收器
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -46,13 +46,38 @@ class ScheduleReceiver : BroadcastReceiver() {
         }
     }
 
-    /** 开始前 2 分钟：以音量 0 启动拉流/预缓冲，到点再恢复音量 */
+    /** 开始前 2 分钟：以音量 0 预缓冲，到点再恢复音量 */
     private suspend fun handlePrepare(context: Context, app: RadioApplication, taskId: Long) {
         val task = app.scheduleRepository.getById(taskId) ?: return
         if (!task.isEnabled) return
         val station = app.stationRepository.getById(task.sourceId) ?: return
+        val current = PlayerStateHolder.state.value
+        val playingSame = current.stationId == station.id &&
+            (current.status == PlayerStateHolder.Status.PLAYING ||
+                current.status == PlayerStateHolder.Status.BUFFERING)
+        if (playingSame) {
+            app.scheduleRepository.setLastResult(taskId, "已在播放，等待定时开始：${station.name}")
+            AppLog.i("ScheduleReceiver", "任务 $taskId 音源已在播放，无需预缓冲")
+            return
+        }
+        val playingOther = current.status == PlayerStateHolder.Status.PLAYING ||
+            current.status == PlayerStateHolder.Status.BUFFERING ||
+            current.status == PlayerStateHolder.Status.CONNECTING
+        if (playingOther) {
+            app.scheduleRepository.setLastResult(taskId, "跳过预缓冲：正在播放其他内容")
+            AppLog.i("ScheduleReceiver", "任务 $taskId 跳过预缓冲，避免打断当前播放")
+            return
+        }
+
         acquireWakeLock(context)
-        PlaybackService.play(context, station.id, task.speakerId, 0)
+        app.scheduleScheduler.markPreload(taskId, station.id, current.volume)
+        val started = PlaybackService.play(context, station.id, task.speakerId, 0)
+        if (!started) {
+            app.scheduleScheduler.clearPreload(taskId)
+            app.scheduleRepository.setLastResult(taskId, "预缓冲失败：无法启动播放服务")
+            AppLog.w("ScheduleReceiver", "任务 $taskId 预缓冲启动失败")
+            return
+        }
         app.scheduleRepository.setLastResult(taskId, "预缓冲：${station.name}")
         AppLog.i("ScheduleReceiver", "任务 $taskId 开始预缓冲 ${station.name}")
     }
@@ -60,21 +85,31 @@ class ScheduleReceiver : BroadcastReceiver() {
     private suspend fun handleStart(context: Context, app: RadioApplication, taskId: Long) {
         val task = app.scheduleRepository.getById(taskId) ?: run {
             AppLog.w("ScheduleReceiver", "任务 $taskId 不存在")
+            PlaybackService.stop(context)
             return
         }
         if (!task.isEnabled) {
-            AppLog.i("ScheduleReceiver", "任务 $taskId 已禁用，跳过")
+            AppLog.i("ScheduleReceiver", "任务 $taskId 已禁用，清理预缓冲")
+            app.scheduleScheduler.stopPreloadIfTask(taskId)
+            PlaybackService.stop(context)
             return
         }
         val station = app.stationRepository.getById(task.sourceId)
         if (station == null) {
             app.scheduleRepository.setLastResult(taskId, "失败：电台已删除")
+            app.scheduleScheduler.stopPreloadIfTask(taskId)
+            PlaybackService.stop(context)
             AppLog.w("ScheduleReceiver", "任务 $taskId 的电台不存在")
             return
         }
 
         acquireWakeLock(context)
-        app.scheduleScheduler.onStartFired(task)
+        val shouldPlay = app.scheduleScheduler.onStartFired(task)
+        if (!shouldPlay) {
+            app.scheduleScheduler.stopPreloadIfTask(taskId)
+            PlaybackService.stop(context)
+            return
+        }
         val state = PlayerStateHolder.state.value
         val prepared = state.stationId == station.id &&
             state.status != PlayerStateHolder.Status.IDLE &&
@@ -84,18 +119,33 @@ class ScheduleReceiver : BroadcastReceiver() {
             if (state.status == PlayerStateHolder.Status.PAUSED) {
                 PlaybackService.resume(context)
             }
+            app.scheduleScheduler.clearPreload(taskId)
             app.scheduleRepository.setLastResult(taskId, "已触发（预缓冲）：${station.name}")
             AppLog.i("ScheduleReceiver", "任务 $taskId 复用预缓冲并恢复音量 ${station.name}")
         } else {
-            PlaybackService.play(context, station.id, task.speakerId, task.volume)
-            app.scheduleRepository.setLastResult(taskId, "已触发：${station.name}")
-            AppLog.i("ScheduleReceiver", "任务 $taskId 触发播放 ${station.name}")
+            val started = PlaybackService.play(context, station.id, task.speakerId, task.volume)
+            app.scheduleScheduler.clearPreload(taskId)
+            if (started) {
+                app.scheduleRepository.setLastResult(taskId, "已触发：${station.name}")
+                AppLog.i("ScheduleReceiver", "任务 $taskId 触发播放 ${station.name}")
+            } else {
+                app.scheduleRepository.setLastResult(taskId, "失败：无法启动播放服务")
+                AppLog.w("ScheduleReceiver", "任务 $taskId 启动播放服务被系统拒绝")
+            }
         }
     }
 
     private suspend fun handleStop(context: Context, app: RadioApplication, taskId: Long) {
         val task = app.scheduleRepository.getById(taskId)
-        PlaybackService.stop(context)
+        app.scheduleScheduler.onStopFired(taskId)
+        app.scheduleScheduler.clearPreload(taskId)
+        val state = PlayerStateHolder.state.value
+        val sameSource = task != null && state.stationId == task.sourceId
+        if (sameSource || state.status == PlayerStateHolder.Status.IDLE) {
+            PlaybackService.stop(context)
+        } else {
+            AppLog.i("ScheduleReceiver", "用户已切换其他内容，跳过停止播放")
+        }
         if (task != null) {
             app.scheduleRepository.setLastResult(taskId, "已停止")
             if (task.repeatMode == ScheduleTask.REPEAT_ONCE) {

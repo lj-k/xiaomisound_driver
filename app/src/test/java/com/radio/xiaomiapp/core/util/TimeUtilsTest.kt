@@ -12,7 +12,7 @@ import java.util.TimeZone
 
 /**
  * 定时时间计算单元测试
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class TimeUtilsTest {
 
@@ -92,5 +92,51 @@ class TimeUtilsTest {
     fun describeCustomDays_formatsChinese() {
         val mask = TimeUtils.DAY_MON or TimeUtils.DAY_WED
         assertEquals("周一、周三", TimeUtils.describeCustomDays(mask))
+    }
+
+    // ===== corner case（0.1.2）=====
+
+    @Test
+    fun nextStart_fromExactlyStartTime_rollsNextDay() {
+        val from = millis(2026, 12, 10, 8, 0)
+        val next = TimeUtils.nextStart("08:00", ScheduleTask.REPEAT_DAILY, 0, from)
+        assertEquals(millis(2026, 12, 11, 8, 0), next)
+        assertNull(TimeUtils.nextStart("08:00", ScheduleTask.REPEAT_ONCE, 0, from))
+    }
+
+    @Test
+    fun nextStart_weekends() {
+        // 2026-12-10 周四 06:00，下一个周末 08:00 应为周六
+        val from = millis(2026, 12, 10, 6, 0)
+        val next = TimeUtils.nextStart("08:00", ScheduleTask.REPEAT_WEEKENDS, 0, from)
+        assertEquals(millis(2026, 12, 12, 8, 0), next)
+    }
+
+    @Test
+    fun nextStart_customMaskZero_returnsNull() {
+        val from = millis(2026, 12, 10, 6, 0)
+        assertNull(TimeUtils.nextStart("08:00", ScheduleTask.REPEAT_CUSTOM, 0, from))
+    }
+
+    @Test
+    fun stopAfter_equalTime_rollsNextDay() {
+        val start = millis(2026, 12, 10, 8, 0)
+        assertEquals(millis(2026, 12, 11, 8, 0), TimeUtils.stopAfter(start, "08:00"))
+        assertNull(TimeUtils.stopAfter(start, "bad"))
+    }
+
+    @Test
+    fun parseTime_trimsWhitespaceAndShortForm() {
+        assertEquals(8 to 5, TimeUtils.parseTime(" 8:5 "))
+        assertNull(TimeUtils.parseTime("08:00:00"))
+        assertNull(TimeUtils.parseTime(""))
+        assertNull(TimeUtils.parseTime("-1:00"))
+    }
+
+    @Test
+    fun describeCustomDays_zeroAndFull() {
+        assertEquals("未选择", TimeUtils.describeCustomDays(0))
+        val full = (1 shl 7) - 1
+        assertEquals("周一、周二、周三、周四、周五、周六、周日", TimeUtils.describeCustomDays(full))
     }
 }

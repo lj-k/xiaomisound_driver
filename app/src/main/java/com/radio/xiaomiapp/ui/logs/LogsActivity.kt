@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 运行日志查看与导出
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class LogsActivity : AppCompatActivity() {
 

@@ -28,9 +28,15 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务选台：搜索 + 地区/语言/风格/收藏筛选
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class StationPickerDialog : DialogFragment() {
+
+    companion object {
+        const val RESULT_KEY = "station_pick_result"
+        const val KEY_STATION_ID = "station_id"
+        const val KEY_STATION_NAME = "station_name"
+    }
 
     private var _binding: SheetStationPickerBinding? = null
     private val binding get() = _binding!!
@@ -39,8 +45,6 @@ class StationPickerDialog : DialogFragment() {
     private lateinit var adapter: StationAdapter
     private var allStations: List<RadioStation> = emptyList()
     private var filter = StationFilter()
-
-    var onPick: ((RadioStation) -> Unit)? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = SheetStationPickerBinding.inflate(inflater, container, false)
@@ -54,7 +58,14 @@ class StationPickerDialog : DialogFragment() {
         adapter = StationAdapter(
             pickMode = true,
             onClick = { station ->
-                onPick?.invoke(station)
+                // 使用 FragmentResult 回传，进程/配置重建后仍能正确回填
+                parentFragmentManager.setFragmentResult(
+                    RESULT_KEY,
+                    Bundle().apply {
+                        putLong(KEY_STATION_ID, station.id)
+                        putString(KEY_STATION_NAME, station.name)
+                    }
+                )
                 dismiss()
             },
             onFavorite = {},
@@ -107,6 +118,7 @@ class StationPickerDialog : DialogFragment() {
     private fun bindDropdown(view: AutoCompleteTextView, values: List<String>, onSelect: (String?) -> Unit) {
         val items = listOf("全部") + values
         view.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, items))
+        view.dropDownWidth = (280 * resources.displayMetrics.density).toInt()
         view.setOnClickListener { view.showDropDown() }
         view.setOnItemClickListener { _, _, position, _ ->
             val value = if (position == 0) null else items[position]

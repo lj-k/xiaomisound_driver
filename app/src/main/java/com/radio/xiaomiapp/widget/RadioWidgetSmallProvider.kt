@@ -7,7 +7,7 @@ import android.content.Intent
 
 /**
  * 2x2 小组件
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class RadioWidgetSmallProvider : AppWidgetProvider() {
 
@@ -22,7 +22,8 @@ class RadioWidgetSmallProvider : AppWidgetProvider() {
         when (intent.action) {
             RadioWidgetProvider.ACTION_WIDGET_TOGGLE,
             RadioWidgetProvider.ACTION_WIDGET_STOP,
-            RadioWidgetProvider.ACTION_WIDGET_PLAY -> RadioWidgetProvider.handleAction(context, intent)
+            RadioWidgetProvider.ACTION_WIDGET_PLAY,
+            RadioWidgetProvider.ACTION_WIDGET_SCHEDULE -> RadioWidgetProvider.handleAction(context, intent)
         }
     }
 }

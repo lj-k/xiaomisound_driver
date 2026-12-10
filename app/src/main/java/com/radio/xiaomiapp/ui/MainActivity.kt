@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 主界面：单 Activity + 三个标签页
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class MainActivity : AppCompatActivity() {
 
@@ -48,9 +48,14 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_NOTIFICATION = 1001
 
         const val EXTRA_OPEN_TAB = "open_tab"
+        const val EXTRA_NEW_SCHEDULE = "new_schedule"
         const val TAB_SOURCES = "sources"
         const val TAB_PLAYER = "player"
         const val TAB_SCHEDULE = "schedule"
+
+        private const val STATE_ACTIVE_TAB = "state_active_tab"
+        private const val STATE_PICK_MODE = "state_pick_mode"
+        private const val REQ_DISCOVERY = 1002
     }
 
     enum class Tab { SOURCES, PLAYER, SCHEDULE }
@@ -58,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private var activeTab = Tab.SOURCES
     private var pickMode = false
+    private var autoScanStarted = false
 
     private val app: RadioApplication get() = application as RadioApplication
 
@@ -71,8 +77,74 @@ class MainActivity : AppCompatActivity() {
         applyInsets()
         ensureFragments()
         setupBottomNavigation()
-        showTab(tabFromIntent(intent), force = true)
+
+        val restoredTab = savedInstanceState?.getString(STATE_ACTIVE_TAB)
+            ?.let { name -> runCatching { Tab.valueOf(name) }.getOrNull() }
+        val hasTabIntent = intent?.hasExtra(EXTRA_OPEN_TAB) == true
+        val target = if (hasTabIntent) tabFromIntent(intent) else (restoredTab ?: Tab.SOURCES)
+        pickMode = savedInstanceState?.getBoolean(STATE_PICK_MODE) ?: false
+        showTab(target, force = true)
+        if (pickMode) applyPickUi()
+        consumeNewScheduleIntent(intent)
         requestNotificationPermission()
+        requestDiscoveryPermissions()
+        maybeAutoScan()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_DISCOVERY) maybeAutoScan()
+    }
+
+    /** 首次启动且没有任何已保存音箱时自动扫描一次 */
+    private fun maybeAutoScan() {
+        if (autoScanStarted) return
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (!granted) return
+        lifecycleScope.launch {
+            val count = withContext(Dispatchers.IO) { app.speakerRepository.count() }
+            if (count == 0 && !autoScanStarted) {
+                autoScanStarted = true
+                AppLog.i("MainActivity", "首次启动，自动扫描局域网音箱")
+                androidx.lifecycle.ViewModelProvider(this@MainActivity)[PlayerViewModel::class.java].scan()
+            }
+        }
+    }
+
+    private fun requestDiscoveryPermissions() {
+        val needed = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                needed += Manifest.permission.NEARBY_WIFI_DEVICES
+            }
+        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                needed += Manifest.permission.ACCESS_FINE_LOCATION
+            }
+        }
+        if (needed.isNotEmpty()) {
+            requestPermissions(needed.toTypedArray(), REQ_DISCOVERY)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_ACTIVE_TAB, activeTab.name)
+        outState.putBoolean(STATE_PICK_MODE, pickMode)
+        super.onSaveInstanceState(outState)
     }
 
     private fun tabFromIntent(intent: Intent?): Tab = when (intent?.getStringExtra(EXTRA_OPEN_TAB)) {
@@ -84,8 +156,23 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val hasTabIntent = intent.hasExtra(EXTRA_OPEN_TAB)
         val tab = tabFromIntent(intent)
-        if (tab != activeTab) showTab(tab)
+        if (hasTabIntent && (!pickMode || tab == Tab.SOURCES)) {
+            showTab(tab)
+        }
+        consumeNewScheduleIntent(intent)
+    }
+
+    /** 小组件“定时”入口：打开定时页并弹出预填的新建窗口 */
+    private fun consumeNewScheduleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_NEW_SCHEDULE, false) != true) return
+        intent.removeExtra(EXTRA_NEW_SCHEDULE)
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            showTab(Tab.SCHEDULE, force = true)
+            scheduleFragment().openEditor(null, null)
+        }
     }
 
     private fun applyInsets() {
@@ -97,6 +184,10 @@ class MainActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            // 横屏挖孔避让；键盘弹出时整体上移，避免遮挡搜索列表与底栏
+            binding.root.updatePadding(left = cutout.left, right = cutout.right, bottom = ime.bottom)
             // Insets 加在 AppBarLayout 上，避免压缩 Toolbar 内部标题高度
             binding.appBar.updatePadding(top = bars.top)
             binding.bottomNavigation.updatePadding(bottom = bars.bottom)
@@ -218,6 +309,18 @@ class MainActivity : AppCompatActivity() {
                 scheduleFragment().openEditor(null, null)
                 true
             }
+            R.id.action_background_settings -> {
+                // 澎湃OS/MIUI 的“自启动、省电策略”位于应用详情页
+                runCatching {
+                    startActivity(
+                        Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+                true
+            }
             else -> sourcesFragment().handleMenu(item.itemId) || super.onOptionsItemSelected(item)
         }
     }
@@ -237,29 +340,45 @@ class MainActivity : AppCompatActivity() {
     fun playStation(station: RadioStation) {
         showTab(Tab.PLAYER)
         lifecycleScope.launch {
-            val device = resolvePlayDevice()
-            PlaybackService.play(this@MainActivity, station.id, device?.id)
-            AppLog.i("MainActivity", "播放电台 ${station.name}，设备=${device?.name ?: "本地"}")
+            try {
+                val device = resolvePlayDevice()
+                val started = PlaybackService.play(this@MainActivity, station.id, device?.id)
+                if (!started) {
+                    showMessage("无法启动播放服务，请检查后台运行权限")
+                }
+                AppLog.i("MainActivity", "播放电台 ${station.name}，设备=${device?.name ?: "本地"}")
+            } catch (e: Exception) {
+                AppLog.e("MainActivity", "播放电台失败 ${station.name}", e)
+                showMessage("播放失败：${e.message ?: "未知错误"}")
+            }
         }
     }
 
     private suspend fun resolvePlayDevice(): com.radio.xiaomiapp.data.entity.SpeakerDevice? {
-        val currentId = com.radio.xiaomiapp.player.PlayerStateHolder.state.value.deviceId
+        val state = com.radio.xiaomiapp.player.PlayerStateHolder.state.value
+        val last = com.radio.xiaomiapp.player.PlaybackOutputPrefs.lastDeviceId(this)
         return withContext(Dispatchers.IO) {
-            if (currentId > 0) {
-                app.speakerRepository.getById(currentId) ?: app.speakerRepository.getDefault()
-            } else {
-                app.speakerRepository.getDefault()
+            when {
+                // 正在投音箱时切台，保持同一设备
+                state.status != com.radio.xiaomiapp.player.PlayerStateHolder.Status.IDLE &&
+                    state.deviceId > 0 -> app.speakerRepository.getById(state.deviceId)
+                last == -1L -> null
+                last > 0 -> app.speakerRepository.getById(last)
+                else -> app.speakerRepository.getDefault()
             }
         }
     }
 
     fun beginPickForPlayer() {
         pickMode = true
+        applyPickUi()
+        showTab(Tab.SOURCES, force = true)
+    }
+
+    private fun applyPickUi() {
         binding.bottomNavigation.menu.findItem(R.id.nav_sources).isEnabled = false
         binding.bottomNavigation.menu.findItem(R.id.nav_player).isEnabled = false
         binding.bottomNavigation.menu.findItem(R.id.nav_schedule).isEnabled = false
-        showTab(Tab.SOURCES, force = true)
         sourcesFragment().setPickMode(true)
         invalidateOptionsMenu()
         supportActionBar?.title = getString(R.string.player_pick_title)
@@ -269,8 +388,13 @@ class MainActivity : AppCompatActivity() {
         clearPick()
         showTab(Tab.PLAYER)
         lifecycleScope.launch {
-            val device = resolvePlayDevice()
-            PlaybackService.play(this@MainActivity, station.id, device?.id)
+            try {
+                val device = resolvePlayDevice()
+                PlaybackService.play(this@MainActivity, station.id, device?.id)
+            } catch (e: Exception) {
+                AppLog.e("MainActivity", "选择电台后播放失败", e)
+                showMessage("播放失败：${e.message ?: "未知错误"}")
+            }
         }
     }
 

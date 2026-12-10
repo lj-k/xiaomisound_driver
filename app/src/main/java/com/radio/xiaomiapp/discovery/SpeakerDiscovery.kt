@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 小爱音箱局域网发现：SSDP + mDNS + MiIO UDP 54321 三通道
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class SpeakerDiscovery(private val context: Context) {
 
@@ -207,21 +207,30 @@ class SpeakerDiscovery(private val context: Context) {
         onChange: () -> Unit
     ) {
         val resolved = ConcurrentHashMap<String, Boolean>()
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {
-                AppLog.d(TAG, "mDNS 开始: $serviceType")
+        // 部分设备同一时间只允许一个 resolve，串行化避免 FAILURE_ALREADY_ACTIVE
+        val pending = java.util.concurrent.ConcurrentLinkedQueue<NsdServiceInfo>()
+        val resolving = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun resolveNext() {
+            if (cancelled) {
+                resolving.set(false)
+                return
             }
+            val next = pending.poll()
+            if (next == null) {
+                resolving.set(false)
+                return
+            }
+            @Suppress("DEPRECATION")
+            nsdManager.resolveService(next, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                    AppLog.d(TAG, "mDNS 解析失败 ${info.serviceName}: $errorCode")
+                    resolveNext()
+                }
 
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                @Suppress("DEPRECATION")
-                nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-                        AppLog.d(TAG, "mDNS 解析失败 ${info.serviceName}: $errorCode")
-                    }
-
-                    override fun onServiceResolved(info: NsdServiceInfo) {
-                        val ip = info.host?.hostAddress ?: return
-                        if (resolved.putIfAbsent(ip, true) != null) return
+                override fun onServiceResolved(info: NsdServiceInfo) {
+                    val ip = info.host?.hostAddress
+                    if (ip != null && resolved.putIfAbsent(ip, true) == null) {
                         devices.compute(ip) { _, existing ->
                             val device = existing ?: MutableDevice(ip)
                             if (device.name.isNullOrBlank()) device.name = info.serviceName
@@ -232,9 +241,25 @@ class SpeakerDiscovery(private val context: Context) {
                                 info.serviceName.contains("miio", true)
                             device
                         }
-                        onChange()
                     }
-                })
+                    onChange()
+                    resolveNext()
+                }
+            })
+        }
+
+        fun enqueue(info: NsdServiceInfo) {
+            pending.add(info)
+            if (resolving.compareAndSet(false, true)) resolveNext()
+        }
+
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {
+                AppLog.d(TAG, "mDNS 开始: $serviceType")
+            }
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                enqueue(serviceInfo)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {

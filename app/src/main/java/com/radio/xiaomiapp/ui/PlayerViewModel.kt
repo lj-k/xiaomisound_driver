@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -77,6 +77,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _message.value = "请先选择电台"
             return
         }
+        // 记住用户明确选择（含“手机本地”），后续点台沿用
+        com.radio.xiaomiapp.player.PlaybackOutputPrefs.setDeviceId(getApplication(), device?.id)
         PlaybackService.play(getApplication(), current.stationId, device?.id, current.volume)
     }
 
@@ -140,12 +142,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val xiaomi = devices.filter { it.isLikelyXiaomi && it.canCast }
                 if (xiaomi.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        val saved = xiaomi.map { speakerRepository.saveDiscovered(it) }
-                        if (speakerRepository.getDefault() == null) {
-                            saved.firstOrNull()?.let { speakerRepository.setDefault(it) }
-                        }
+                        runCatching {
+                            val saved = xiaomi.map { speakerRepository.saveDiscovered(it) }
+                            if (speakerRepository.getDefault() == null) {
+                                saved.firstOrNull()?.let { speakerRepository.setDefault(it) }
+                            }
+                        }.onFailure { AppLog.e("PlayerViewModel", "保存扫描设备失败", it) }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLog.e("PlayerViewModel", "扫描失败", e)
                 _message.value = "扫描失败：${e.message}"

@@ -11,7 +11,7 @@ import java.util.Locale
 
 /**
  * 统一日志组件：内存环形缓冲 + 文件滚动留存 + 导出
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 object AppLog {
 
@@ -35,6 +35,10 @@ object AppLog {
             if (initialized) return
             val dir = File(context.filesDir, "logs").apply { mkdirs() }
             logFile = File(dir, FILE_NAME)
+            // 重启后恢复历史日志到内存缓冲，避免日志页“看起来是空的”
+            runCatching {
+                logFile?.takeIf { it.exists() }?.readLines()?.takeLast(500)?.forEach { buffer.addLast(it) }
+            }
             initialized = true
             installCrashHandler(context)
             i("AppLog", "日志系统初始化完成，目录=${dir.absolutePath}")
@@ -59,6 +63,9 @@ object AppLog {
             runCatching {
                 logFile?.delete()
                 for (i in 1..3) File(logFile?.parentFile, "xiaomiradio.$i.log").delete()
+                logFile?.parentFile?.listFiles()
+                    ?.filter { it.name.startsWith("crash-") }
+                    ?.forEach { it.delete() }
             }
         }
     }
@@ -68,6 +75,7 @@ object AppLog {
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
         val out = File(dir, "xiaomiradio-log-${System.currentTimeMillis()}.txt")
         synchronized(lock) {
+            val logDir = logFile?.parentFile
             val text = buildString {
                 appendLine("XiaomiRadio 日志导出")
                 appendLine("时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}")
@@ -75,6 +83,20 @@ object AppLog {
                 appendLine("设备：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
                 appendLine("----------------------------------------")
                 buffer.forEach { appendLine(it) }
+                // 附带崩溃文件，便于离线定位闪退
+                val crashes = logDir?.listFiles()
+                    ?.filter { it.name.startsWith("crash-") }
+                    ?.sortedByDescending { it.name }
+                    ?.take(5)
+                    .orEmpty()
+                if (crashes.isNotEmpty()) {
+                    appendLine()
+                    appendLine("==== 崩溃记录 ====")
+                    crashes.forEach { crash ->
+                        appendLine("--- ${crash.name} ---")
+                        runCatching { appendLine(crash.readText()) }
+                    }
+                }
             }
             out.writeText(text)
         }

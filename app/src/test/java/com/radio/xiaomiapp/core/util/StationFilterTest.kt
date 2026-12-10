@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * 组合筛选单元测试
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class StationFilterTest {
 
@@ -98,5 +98,70 @@ class StationFilterTest {
         // 地区维度忽略自身筛选，仍展示其它可选地区及计数
         val china = facets.countries.first { it.value == "中国" }
         assertEquals(2, china.count)
+    }
+
+    // ===== corner case（0.1.2）=====
+
+    @Test
+    fun emptyStations_returnsEmptyAndZeroFacetKept() {
+        assertEquals(0, StationFilterEngine.apply(emptyList(), StationFilter()).size)
+        val facets = StationFacets.build(emptyList(), StationFilter(country = "X"))
+        assertEquals(1, facets.countries.size)
+        assertEquals(0, facets.countries[0].count)
+    }
+
+    @Test
+    fun providerFilter_isCaseInsensitive() {
+        val result = StationFilterEngine.apply(stations, StationFilter(provider = "FM365"))
+        assertEquals(1, result.size)
+        assertEquals("音乐广播", result[0].name)
+    }
+
+    @Test
+    fun splitTokens_multiSeparatorsAndUnknown() {
+        val tokens = StationFacets.splitTokens("chinese，japanese; korean/k-pop|cantonese、mandarin")
+        assertEquals(listOf("chinese", "japanese", "korean", "k-pop", "cantonese", "mandarin"), tokens)
+        assertEquals(listOf("chinese"), StationFacets.splitTokens("unknown,未知,UNKNOWN,chinese"))
+    }
+
+    @Test
+    fun genreTokens_cappedAt12() {
+        val station = RadioStation(
+            id = 1,
+            name = "多风格",
+            streamUrl = "http://a/1",
+            category = (1..20).joinToString(",") { "g$it" }
+        )
+        assertEquals(12, StationFacets.genreTokens(station).size)
+    }
+
+    @Test
+    fun combinationNoResult_returnsEmpty() {
+        assertEquals(
+            0,
+            StationFilterEngine.apply(stations, StationFilter(country = "美国", genre = "新闻")).size
+        )
+    }
+
+    @Test
+    fun queryMatchesTagsAndDescription() {
+        val list = listOf(
+            RadioStation(id = 1, name = "A", streamUrl = "http://a/1", tags = "jazz,blues"),
+            RadioStation(id = 2, name = "B", streamUrl = "http://a/2", description = "深夜新闻")
+        )
+        assertEquals(1, StationFilterEngine.apply(list, StationFilter(query = "BLUES")).size)
+        assertEquals(1, StationFilterEngine.apply(list, StationFilter(query = "新闻")).size)
+        assertEquals(2, StationFilterEngine.apply(list, StationFilter(query = "  ")).size)
+    }
+
+    @Test
+    fun sorting_nonFavoriteByLastPlayedThenName() {
+        val list = listOf(
+            RadioStation(id = 1, name = "B台", streamUrl = "http://a/1", lastPlayedAt = 100L),
+            RadioStation(id = 2, name = "A台", streamUrl = "http://a/2", lastPlayedAt = 200L),
+            RadioStation(id = 3, name = "C台", streamUrl = "http://a/3")
+        )
+        val result = StationFilterEngine.apply(list, StationFilter())
+        assertEquals(listOf(2L, 1L, 3L), result.map { it.id })
     }
 }

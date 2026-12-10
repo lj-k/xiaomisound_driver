@@ -6,4 +6,8 @@
         android:id="@+id/action_add_task"
         android:title="@string/schedule_add"
         app:showAsAction="never" />
+    <item
+        android:id="@+id/action_background_settings"
+        android:title="@string/action_background_settings"
+        app:showAsAction="never" />
 </menu>

@@ -18,7 +18,7 @@ import com.radio.xiaomiapp.data.entity.RadioStation
 
 /**
  * 电台列表适配器
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class StationAdapter(
     var pickMode: Boolean,
@@ -72,6 +72,11 @@ class StationAdapter(
             more.visibility = if (pickMode) View.GONE else View.VISIBLE
 
             itemView.setOnClickListener { onClick(station) }
+            itemView.setOnLongClickListener {
+                if (pickMode) return@setOnLongClickListener false
+                onMore(station, itemView)
+                true
+            }
             favorite.setOnClickListener { onFavorite(station) }
             more.setOnClickListener { onMore(station, it) }
         }

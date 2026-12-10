@@ -41,7 +41,7 @@ import org.json.JSONObject
 
 /**
  * 播放前台服务：本地 ExoPlayer 与 DLNA 音箱播放
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class PlaybackService : Service() {
 
@@ -62,14 +62,14 @@ class PlaybackService : Service() {
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
 
-        fun play(context: Context, stationId: Long, deviceId: Long?, volume: Int? = null) {
+        fun play(context: Context, stationId: Long, deviceId: Long?, volume: Int? = null): Boolean {
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_PLAY
                 putExtra(EXTRA_STATION_ID, stationId)
                 putExtra(EXTRA_DEVICE_ID, deviceId ?: -1L)
                 if (volume != null) putExtra(EXTRA_VOLUME, volume)
             }
-            start(context, intent)
+            return start(context, intent)
         }
 
         fun pause(context: Context) = start(context, Intent(context, PlaybackService::class.java).apply { action = ACTION_PAUSE })
@@ -84,14 +84,16 @@ class PlaybackService : Service() {
             }
         )
 
-        private fun start(context: Context, intent: Intent) {
-            runCatching {
+        private fun start(context: Context, intent: Intent): Boolean {
+            return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
+                true
             }.onFailure { AppLog.e(TAG, "启动播放服务失败", it) }
+                .getOrDefault(false)
         }
     }
 
@@ -164,6 +166,12 @@ class PlaybackService : Service() {
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
+        // 服务被系统回收时同步小组件状态，避免桌面一直显示“播放中”
+        if (PlayerStateHolder.state.value.status != PlayerStateHolder.Status.IDLE) {
+            PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE) }
+            com.radio.xiaomiapp.widget.WidgetStateStore.save(this, PlayerStateHolder.state.value)
+            RadioWidgetProvider.updateAll(this)
+        }
         AppLog.i(TAG, "播放服务销毁")
         super.onDestroy()
     }
@@ -475,11 +483,27 @@ class PlaybackService : Service() {
 
     private fun resumePlayback() {
         val state = PlayerStateHolder.state.value
-        if (state.mode == PlayerStateHolder.Mode.LOCAL) {
-            localPlayer?.play()
-        } else {
-            val client = dlnaClient
-            if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.play() } }
+        when (state.mode) {
+            PlayerStateHolder.Mode.LOCAL -> {
+                if (localPlayer == null) {
+                    // 引擎已被释放（如进程重建/播放结束），按原状态重新拉流
+                    if (state.stationId > 0) {
+                        startPlayback(state.stationId, null)
+                    }
+                    return
+                }
+                localPlayer?.play()
+            }
+            PlayerStateHolder.Mode.SPEAKER -> {
+                val client = dlnaClient
+                if (client == null) {
+                    if (state.stationId > 0) {
+                        startPlayback(state.stationId, state.deviceId.takeIf { it > 0 })
+                    }
+                    return
+                }
+                scope.launch(Dispatchers.IO) { runCatching { client.play() } }
+            }
         }
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING, error = null) }
         updateNotification(state.stationName, "播放中")

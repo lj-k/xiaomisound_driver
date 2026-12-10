@@ -1,6 +1,8 @@
 package com.radio.xiaomiapp.discovery
 
 import com.radio.xiaomiapp.core.log.AppLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -10,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * DLNA / UPnP AVTransport 控制客户端
- * 版本：0.1.0
+ * 版本：0.1.2
  */
 class DlnaClient(
     private val avTransportControlUrl: String,
@@ -124,21 +126,25 @@ class DlnaClient(
             </s:Envelope>
         """.trimIndent()
 
-        return runCatching {
-            val request = Request.Builder()
-                .url(controlUrl)
-                .header("SOAPACTION", "\"$serviceType#$action\"")
-                .header("Content-Type", "text/xml; charset=\"utf-8\"")
-                .post(envelope.toRequestBody("text/xml; charset=utf-8".toMediaType()))
-                .build()
+        // 必须在 IO 线程执行：调用方可能处于主线程作用域，OkHttp execute 会触发
+        // NetworkOnMainThreadException 或造成 ANR。
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder()
+                    .url(controlUrl)
+                    .header("SOAPACTION", "\"$serviceType#$action\"")
+                    .header("Content-Type", "text/xml; charset=\"utf-8\"")
+                    .post(envelope.toRequestBody("text/xml; charset=utf-8".toMediaType()))
+                    .build()
 
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val error = extractTag(body, "errorDescription") ?: body.take(120)
-                    throw IllegalStateException("SOAP $action 失败 HTTP ${response.code}: $error")
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val error = extractTag(body, "errorDescription") ?: body.take(120)
+                        throw IllegalStateException("SOAP $action 失败 HTTP ${response.code}: $error")
+                    }
+                    body
                 }
-                body
             }
         }.onFailure {
             AppLog.w(TAG, "SOAP $action 异常: ${it.message}")

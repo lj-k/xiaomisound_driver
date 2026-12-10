@@ -8,7 +8,7 @@ import java.io.InputStream
 
 /**
  * 目录型音源解析（Icecast / SomaFM），纯函数便于单测
- * 版本：0.1.1
+ * 版本：0.1.2
  */
 object DirectoryParsers {
 
@@ -119,5 +119,10 @@ object DirectoryParsers {
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
-        .replace(Regex("&#(\\d+);"), "")
+        .replace(Regex("&#x([0-9a-fA-F]+);")) { match ->
+            match.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: ""
+        }
+        .replace(Regex("&#(\\d+);")) { match ->
+            match.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+        }
 }
