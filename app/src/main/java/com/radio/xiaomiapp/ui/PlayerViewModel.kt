@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.program.ProgramGuideFetcher
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
@@ -12,22 +13,28 @@ import com.radio.xiaomiapp.player.PlaybackService
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.1.4
+ * 版本：0.1.5
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as RadioApplication
     private val speakerRepository = app.speakerRepository
+    private val stationRepository = app.stationRepository
 
     val state: StateFlow<PlayerStateHolder.State> = PlayerStateHolder.state
     val devices: StateFlow<List<SpeakerDevice>> = speakerRepository.observeAll()
@@ -46,6 +53,93 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var scanJob: Job? = null
     private var discovery: SpeakerDiscovery? = null
+
+    private val _station = MutableStateFlow<RadioStation?>(null)
+    val station: StateFlow<RadioStation?> = _station.asStateFlow()
+
+    private val _programGuide = MutableStateFlow<ProgramGuideFetcher.Guide?>(null)
+    val programGuide: StateFlow<ProgramGuideFetcher.Guide?> = _programGuide.asStateFlow()
+
+    private val _guideLoading = MutableStateFlow(false)
+    val guideLoading: StateFlow<Boolean> = _guideLoading.asStateFlow()
+
+    private val _guideError = MutableStateFlow<String?>(null)
+    val guideError: StateFlow<String?> = _guideError.asStateFlow()
+
+    private var guideFetchJob: Job? = null
+    private var guideRefreshJob: Job? = null
+    private var guideFetchToken = 0
+
+    init {
+        // 跟随当前播放电台加载完整信息（介绍、节目单地址）
+        viewModelScope.launch {
+            state.map { it.stationId }.distinctUntilChanged().collectLatest { stationId ->
+                _station.value = if (stationId > 0) {
+                    withContext(Dispatchers.IO) { stationRepository.getById(stationId) }
+                } else {
+                    null
+                }
+                _programGuide.value = null
+                _guideError.value = null
+                _guideLoading.value = false
+                guideFetchToken++
+                guideFetchJob?.cancel()
+                if (_station.value != null) refreshProgramGuide()
+            }
+        }
+        // 播放/缓冲期间每 10 分钟自动刷新节目单，暂停/停止后停止刷新
+        viewModelScope.launch {
+            state.map { it.status }.distinctUntilChanged().collectLatest { status ->
+                val active = status == PlayerStateHolder.Status.PLAYING ||
+                    status == PlayerStateHolder.Status.BUFFERING
+                if (active) startGuideAutoRefresh() else stopGuideAutoRefresh()
+            }
+        }
+    }
+
+    fun refreshProgramGuide() {
+        val current = _station.value ?: return
+        val url = listOfNotNull(current.programUrl, current.website)
+            .firstOrNull { it.startsWith("http", true) }
+        if (url == null) {
+            guideFetchToken++
+            guideFetchJob?.cancel()
+            _guideLoading.value = false
+            _guideError.value = "该电台未提供节目单地址"
+            _programGuide.value = null
+            return
+        }
+        guideFetchJob?.cancel()
+        val token = ++guideFetchToken
+        val stationId = current.id
+        guideFetchJob = viewModelScope.launch {
+            _guideLoading.value = true
+            try {
+                val result = ProgramGuideFetcher.fetch(url)
+                if (token == guideFetchToken && _station.value?.id == stationId) {
+                    result.onSuccess { _programGuide.value = it }
+                        .onFailure { _guideError.value = "节目单获取失败：${it.message ?: "网络错误"}" }
+                }
+            } finally {
+                if (token == guideFetchToken) _guideLoading.value = false
+            }
+        }
+    }
+
+    private fun startGuideAutoRefresh() {
+        if (guideRefreshJob?.isActive == true) return
+        guideRefreshJob = viewModelScope.launch {
+            while (isActive) {
+                delay(10 * 60 * 1000L)
+                refreshProgramGuide()
+            }
+        }
+    }
+
+    private fun stopGuideAutoRefresh() {
+        guideRefreshJob?.cancel()
+        guideRefreshJob = null
+    }
 
     fun play(station: RadioStation, deviceId: Long?) {
         PlaybackService.play(getApplication(), station.id, deviceId)

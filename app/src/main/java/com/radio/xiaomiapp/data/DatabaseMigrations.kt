@@ -2,7 +2,7 @@ package com.radio.xiaomiapp.data
 
 /**
  * 数据库迁移 SQL（供 Room 与 JVM 测试共用）
- * 版本：0.1.0
+ * 版本：0.1.5
  */
 object DatabaseMigrations {
 
@@ -55,5 +55,11 @@ object DatabaseMigrations {
         "CREATE INDEX IF NOT EXISTS index_radio_sources_language ON radio_sources(language)",
         "CREATE INDEX IF NOT EXISTS index_radio_sources_source ON radio_sources(source)",
         "CREATE UNIQUE INDEX IF NOT EXISTS index_speaker_devices_udn ON speaker_devices(udn)"
+    )
+
+    /** 2 → 3：定时预缓冲分钟数与电台节目单 URL */
+    val SQL_2_3: List<String> = listOf(
+        "ALTER TABLE schedule_tasks ADD COLUMN preloadMinutes INTEGER NOT NULL DEFAULT 2",
+        "ALTER TABLE radio_sources ADD COLUMN programUrl TEXT"
     )
 }

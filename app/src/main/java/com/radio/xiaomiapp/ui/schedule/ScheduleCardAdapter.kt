@@ -15,7 +15,7 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 
 /**
  * 定时任务卡片
- * 版本：0.1.2
+ * 版本：0.1.5
  */
 data class ScheduleItem(
     val task: ScheduleTask,
@@ -69,6 +69,7 @@ class ScheduleCardAdapter(
                 append("：")
                 append(TimeUtils.describeRepeat(task.repeatMode, task.customDays))
                 append(" · 音量 ").append(task.volume).append("%")
+                append(" · 预缓冲 ").append(task.preloadMinutes).append(" 分钟")
                 if (!task.isEnabled) append(" · 已停用")
             }
             next.text = if (item.nextTriggerAt != null) {

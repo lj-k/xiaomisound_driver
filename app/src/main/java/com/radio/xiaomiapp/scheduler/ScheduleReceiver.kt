@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务触发接收器
- * 版本：0.1.2
+ * 版本：0.1.5
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -46,7 +46,7 @@ class ScheduleReceiver : BroadcastReceiver() {
         }
     }
 
-    /** 开始前 2 分钟：以音量 0 预缓冲，到点再恢复音量 */
+    /** 开始前 N 分钟（任务配置的预缓冲分钟数）：录制音频流到本地，到点播放延迟流 */
     private suspend fun handlePrepare(context: Context, app: RadioApplication, taskId: Long) {
         val task = app.scheduleRepository.getById(taskId) ?: return
         if (!task.isEnabled) return
@@ -70,16 +70,26 @@ class ScheduleReceiver : BroadcastReceiver() {
         }
 
         acquireWakeLock(context)
+        val minutes = task.preloadMinutes.coerceIn(0, 60)
+        if (minutes <= 0) {
+            app.scheduleRepository.setLastResult(taskId, "未启用预缓冲：${station.name}")
+            return
+        }
         app.scheduleScheduler.markPreload(taskId, station.id, current.volume)
-        val started = PlaybackService.play(context, station.id, task.speakerId, 0)
+        val started = PlaybackService.prepareTimeshift(
+            context,
+            station.id,
+            task.speakerId,
+            minutes
+        )
         if (!started) {
             app.scheduleScheduler.clearPreload(taskId)
             app.scheduleRepository.setLastResult(taskId, "预缓冲失败：无法启动播放服务")
             AppLog.w("ScheduleReceiver", "任务 $taskId 预缓冲启动失败")
             return
         }
-        app.scheduleRepository.setLastResult(taskId, "预缓冲：${station.name}")
-        AppLog.i("ScheduleReceiver", "任务 $taskId 开始预缓冲 ${station.name}")
+        app.scheduleRepository.setLastResult(taskId, "预缓冲中：${station.name}（${minutes}分钟）")
+        AppLog.i("ScheduleReceiver", "任务 $taskId 开始预缓冲 ${station.name}，${minutes} 分钟")
     }
 
     private suspend fun handleStart(context: Context, app: RadioApplication, taskId: Long) {
@@ -123,7 +133,13 @@ class ScheduleReceiver : BroadcastReceiver() {
             app.scheduleRepository.setLastResult(taskId, "已触发（预缓冲）：${station.name}")
             AppLog.i("ScheduleReceiver", "任务 $taskId 复用预缓冲并恢复音量 ${station.name}")
         } else {
-            val started = PlaybackService.play(context, station.id, task.speakerId, task.volume)
+            val started = PlaybackService.play(
+                context,
+                station.id,
+                task.speakerId,
+                task.volume,
+                useTimeshift = true
+            )
             app.scheduleScheduler.clearPreload(taskId)
             if (started) {
                 app.scheduleRepository.setLastResult(taskId, "已触发：${station.name}")

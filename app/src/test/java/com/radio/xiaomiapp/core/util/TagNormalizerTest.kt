@@ -57,4 +57,40 @@ class TagNormalizerTest {
         assertEquals(listOf("实验音乐"), TagNormalizer.genreTokens("实验音乐", null))
         assertTrue(TagNormalizer.genreTokens(null, "某地电台, 123.4 fm").isEmpty())
     }
+
+    @Test
+    fun country_rejectsLanguageAndGenreWords() {
+        assertEquals("中国", TagNormalizer.country("中国"))
+        assertTrue(TagNormalizer.country("中文") == null)
+        assertTrue(TagNormalizer.country("英语") == null)
+        assertTrue(TagNormalizer.country("新闻") == null)
+        assertTrue(TagNormalizer.country("english") == null)
+        assertTrue(TagNormalizer.country("pop") == null)
+    }
+
+    @Test
+    fun language_fixesTypoAndRareAliasesFromExport() {
+        assertEquals(listOf("german"), TagNormalizer.languageTokens("gernan"))
+        assertEquals(listOf("japanese"), TagNormalizer.languageTokens("japan"))
+        assertEquals(listOf("japanese"), TagNormalizer.languageTokens("japones"))
+        assertEquals(listOf("korean"), TagNormalizer.languageTokens("korea"))
+        assertEquals(listOf("indonesian"), TagNormalizer.languageTokens("id"))
+        assertEquals(listOf("portuguese"), TagNormalizer.languageTokens("pt-br"))
+        assertEquals(listOf("hindi"), TagNormalizer.languageTokens("indian"))
+        assertEquals(listOf("chinese"), TagNormalizer.languageTokens("中国"))
+        assertEquals(listOf("russian"), TagNormalizer.languageTokens("язык: ру"))
+        assertEquals(listOf("berber"), TagNormalizer.languageTokens("standard moroccan amazigh"))
+        assertEquals(listOf("sindhi"), TagNormalizer.languageTokens("sindhi"))
+    }
+
+    @Test
+    fun genre_normalizesExportCategoriesAndDropsJunk() {
+        assertEquals(listOf("traffic"), TagNormalizer.genreTokens("交通", null))
+        assertEquals(listOf("full service"), TagNormalizer.genreTokens("综合", null))
+        assertEquals(listOf("tv"), TagNormalizer.genreTokens("tv", null))
+        assertEquals(listOf("crosstalk"), TagNormalizer.genreTokens("crosstalk", null))
+        assertTrue(TagNormalizer.genreTokens("128 kbit", null).isEmpty())
+        assertTrue(TagNormalizer.genreTokens("5g智慧电台", null).isEmpty())
+        assertTrue(TagNormalizer.genreTokens(null, "2 stations, 山东").isEmpty())
+    }
 }

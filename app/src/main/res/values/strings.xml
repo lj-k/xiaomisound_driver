@@ -109,6 +109,12 @@
     <string name="player_device_local">手机本地</string>
     <string name="player_pick_title">选择音频源</string>
     <string name="player_pick_cancel">取消选择</string>
+    <string name="player_about_station">关于此电台</string>
+    <string name="player_program_title">节目单</string>
+    <string name="player_program_refresh">刷新</string>
+    <string name="player_program_empty">播放后自动获取节目单</string>
+    <string name="player_program_loading">正在获取节目单…</string>
+    <string name="player_program_no_url">该电台未提供可在线更新的节目单地址</string>
 
     <!-- 设备 -->
     <string name="devices_title">小爱音箱</string>

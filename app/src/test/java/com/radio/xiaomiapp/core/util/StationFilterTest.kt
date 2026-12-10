@@ -18,10 +18,11 @@ class StationFilterTest {
     )
 
     @Test
-    fun emptyFilter_returnsAllSortedByFavorite() {
+    fun emptyFilter_returnsAllSortedByName() {
         val result = StationFilterEngine.apply(stations, StationFilter())
         assertEquals(4, result.size)
-        assertEquals("中国之声", result.first().name)
+        assertEquals("BBC Radio", result.first().name)
+        assertEquals(listOf("BBC Radio", "Jazz FM", "中国之声", "音乐广播"), result.map { it.name })
     }
 
     @Test
@@ -155,7 +156,7 @@ class StationFilterTest {
     }
 
     @Test
-    fun sorting_nonFavoriteByLastPlayedThenName() {
+    fun sorting_isFixedByNameIgnoringPlayHistory() {
         val list = listOf(
             RadioStation(id = 1, name = "B台", streamUrl = "http://a/1", lastPlayedAt = 100L),
             RadioStation(id = 2, name = "A台", streamUrl = "http://a/2", lastPlayedAt = 200L),

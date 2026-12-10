@@ -17,8 +17,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * 定时任务调度器（精确闹钟 + 降级）
- * 版本：0.1.2
+ * 定时任务调度器（精确闹钟 + 降级 + 预缓冲）
+ * 版本：0.1.5
  */
 class ScheduleScheduler(
     private val context: Context,
@@ -31,7 +31,6 @@ class ScheduleScheduler(
         const val ACTION_START = "com.radio.xiaomiapp.action.SCHEDULE_START"
         const val ACTION_STOP = "com.radio.xiaomiapp.action.SCHEDULE_STOP"
         const val EXTRA_TASK_ID = "task_id"
-        const val PRELOAD_LEAD_MS = 2 * 60 * 1000L
 
         private const val PREFS = "schedule_state"
         private const val KEY_NEXT_START = "next_start_"
@@ -87,9 +86,14 @@ class ScheduleScheduler(
             TimeUtils.stopAfter(nextStart, task.stopTime)?.let { setStopAlarm(task, it) }
         }
         setStartAlarm(task, nextStart)
-        setPreloadAlarm(task, nextStart - PRELOAD_LEAD_MS)
+        if (task.preloadMinutes > 0) {
+            setPreloadAlarm(task, nextStart - task.preloadMinutes * 60_000L)
+        }
         prefs.edit().putLong(keyNextStart(task.id), nextStart).apply()
-        AppLog.i(TAG, "已排程任务 ${task.id} 开始=${TimeUtils.formatDateTime(nextStart)}（提前2分钟预缓冲）")
+        AppLog.i(
+            TAG,
+            "已排程任务 ${task.id} 开始=${TimeUtils.formatDateTime(nextStart)}（预缓冲 ${task.preloadMinutes} 分钟）"
+        )
     }
 
     fun cancel(task: ScheduleTask) {
@@ -156,7 +160,9 @@ class ScheduleScheduler(
         val next = TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays, fromMillis + 1000)
         if (next != null) {
             setStartAlarm(task, next)
-            setPreloadAlarm(task, next - PRELOAD_LEAD_MS)
+            if (task.preloadMinutes > 0) {
+                setPreloadAlarm(task, next - task.preloadMinutes * 60_000L)
+            }
             prefs.edit().putLong(keyNextStart(task.id), next).apply()
         }
     }

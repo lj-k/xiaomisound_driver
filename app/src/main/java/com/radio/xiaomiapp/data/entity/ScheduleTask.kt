@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 
 /**
  * 定时播放任务（沿用旧表名与旧列名以支持无损升级）
- * 版本：0.1.0
+ * 版本：0.1.5
  */
 @Entity(tableName = "schedule_tasks")
 data class ScheduleTask(
@@ -38,6 +38,10 @@ data class ScheduleTask(
 
     @ColumnInfo(defaultValue = "50")
     val volume: Int = 50,
+
+    /** 预缓冲分钟数：提前录制串流到本地，开始时间播放延迟音频 */
+    @ColumnInfo(defaultValue = "2")
+    val preloadMinutes: Int = 2,
 
     /** 最近执行结果说明 */
     val lastResult: String? = null,

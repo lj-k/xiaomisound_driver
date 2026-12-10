@@ -1,5 +1,7 @@
 package com.radio.xiaomiapp.ui.player
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -13,16 +15,22 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.util.StationDescriptionGenerator
+import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.PlayerViewModel
 import com.radio.xiaomiapp.ui.devices.DevicesActivity
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * 播放器页
- * 版本：0.1.4
+ * 播放器页：播放控制、设备切换、电台介绍与在线节目单
+ * 版本：0.1.5
  */
 class PlayerFragment : Fragment() {
 
@@ -31,6 +39,7 @@ class PlayerFragment : Fragment() {
 
     private lateinit var viewModel: PlayerViewModel
     private var adjustingVolume = false
+    private var currentProgramUrl: String? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentPlayerBinding.inflate(inflater, container, false)
@@ -53,6 +62,11 @@ class PlayerFragment : Fragment() {
         binding.btnAddSchedule.setOnClickListener { addAsSchedule() }
         binding.btnSelectDevice.setOnClickListener { showDeviceSelector() }
         binding.tvDeviceName.setOnClickListener { showDeviceSelector() }
+        binding.btnRefreshGuide.setOnClickListener {
+            Toast.makeText(requireContext(), "正在刷新节目单…", Toast.LENGTH_SHORT).show()
+            viewModel.refreshProgramGuide()
+        }
+        binding.tvProgramUrl.setOnClickListener { openProgramUrl() }
 
         binding.seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -132,6 +146,18 @@ class PlayerFragment : Fragment() {
                         }
                     }
                 }
+                launch {
+                    viewModel.station.collect { station -> renderStationDetail(station) }
+                }
+                launch {
+                    viewModel.programGuide.collect { renderProgramGuideState() }
+                }
+                launch {
+                    viewModel.guideLoading.collect { renderProgramGuideState() }
+                }
+                launch {
+                    viewModel.guideError.collect { renderProgramGuideState() }
+                }
             }
         }
     }
@@ -180,6 +206,73 @@ class PlayerFragment : Fragment() {
         }
     }
 
+    private fun renderStationDetail(station: RadioStation?) {
+        if (station == null) {
+            binding.tvStationDesc.text = getString(R.string.player_none_hint)
+            binding.tvProgramUrl.visibility = View.GONE
+            currentProgramUrl = null
+            renderProgramGuideState()
+            return
+        }
+        val description = station.description?.takeIf { it.isNotBlank() }
+            ?: StationDescriptionGenerator.generate(station)
+        binding.tvStationDesc.text = description ?: "暂无介绍"
+        currentProgramUrl = listOfNotNull(station.programUrl, station.website)
+            .firstOrNull { it.startsWith("http", true) }
+        val url = currentProgramUrl
+        if (url == null) {
+            binding.tvProgramUrl.visibility = View.GONE
+        } else {
+            binding.tvProgramUrl.visibility = View.VISIBLE
+            binding.tvProgramUrl.text = "节目单/官网：$url"
+        }
+        renderProgramGuideState()
+    }
+
+    private fun renderProgramGuideState() {
+        val loading = viewModel.guideLoading.value
+        val error = viewModel.guideError.value
+        val guide = viewModel.programGuide.value
+        binding.btnRefreshGuide.isEnabled = !loading
+        when {
+            loading -> {
+                binding.tvProgramStatus.text = getString(R.string.player_program_loading)
+                binding.tvProgramText.visibility = View.GONE
+            }
+            error != null -> {
+                binding.tvProgramStatus.text = error
+                binding.tvProgramText.visibility = View.GONE
+            }
+            guide != null -> {
+                val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(guide.fetchedAt))
+                binding.tvProgramStatus.text = "更新于 $time · 播放中每 10 分钟自动刷新"
+                binding.tvProgramText.text = guide.text
+                binding.tvProgramText.visibility = View.VISIBLE
+            }
+            else -> {
+                binding.tvProgramStatus.text = getString(
+                    if (currentProgramUrl == null) R.string.player_program_no_url
+                    else R.string.player_program_empty
+                )
+                binding.tvProgramText.visibility = View.GONE
+            }
+        }
+        // 未选电台时保留引导文案
+        if (PlayerStateHolder.state.value.stationId <= 0) {
+            binding.tvProgramStatus.text = getString(R.string.player_program_empty)
+        }
+    }
+
+    private fun openProgramUrl() {
+        val url = currentProgramUrl ?: return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            AppLog.w("PlayerFragment", "无法打开节目单地址 $url", it)
+            Toast.makeText(requireContext(), "无法打开浏览器：$url", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun showDeviceSelector() {
         val devices = viewModel.devices.value
         val names = mutableListOf<String>()
@@ -200,6 +293,10 @@ class PlayerFragment : Fragment() {
                     else -> {
                         val device = devices[which - 1]
                         if (!device.canCast) {
+                            AppLog.w(
+                                "PlayerFragment",
+                                "设备 ${device.name}(${device.ipAddress}) 未发现 DLNA 控制地址，无法投播"
+                            )
                             Toast.makeText(
                                 requireContext(),
                                 R.string.devices_no_dlna,

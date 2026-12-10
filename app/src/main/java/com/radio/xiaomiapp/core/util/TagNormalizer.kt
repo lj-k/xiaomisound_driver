@@ -3,7 +3,7 @@ package com.radio.xiaomiapp.core.util
 /**
  * 标签归一化：把不同来源的国家/语言/风格写法归并到统一主词。
  * 词库依据实际拉取的 Radio Browser 目录（237 个国家写法、620 种语言写法、热门标签）。
- * 版本：0.1.3
+ * 版本：0.1.5
  */
 object TagNormalizer {
 
@@ -11,13 +11,16 @@ object TagNormalizer {
     private val MULTI_SPLITTER = Regex("\\s+(?:and|&|\\+|y|e)\\s+", RegexOption.IGNORE_CASE)
     private val WHITESPACE = Regex("\\s+")
     private val FREQ = Regex("^\\d+(?:\\.\\d+)?\\s*(?:fm|am|mhz)?$", RegexOption.IGNORE_CASE)
+    private val BITRATE = Regex("^\\d+(?:\\.\\d+)?\\s*(?:kbps|kbit|kb/s|kbit/s)$", RegexOption.IGNORE_CASE)
+    private val CHANNEL = Regex("^(?:am|fm)\\d{2,4}$", RegexOption.IGNORE_CASE)
     private val DECADE = Regex("^(\\d{2})('?s|er)$|^(?:19|20)(\\d{2})s$", RegexOption.IGNORE_CASE)
 
     private val LANGUAGE_NOISE = setOf(
         "", "unknown", "other", "various", "various languages", "music",
         "1", "111", "123", "d", "e", "f", "+7 languages",
         "eight additional languages", "17 addtional languages",
-        "multiple languages", "several languages", "no language"
+        "multiple languages", "several languages", "no language",
+        "pew", "pewhits", "pewhitsdesi"
     )
 
     private val GENRE_NOISE = setOf(
@@ -26,7 +29,22 @@ object TagNormalizer {
         "america", "norteamérica", "latinoamérica", "américa",
         "ciudad de méxico", "mexico city", "cdmx", "valle de méxico",
         "estación", "moi merino", "waynesboro", "rest-asia",
-        "various", "other", "unknown", "misc", "music radio"
+        "various", "other", "unknown", "misc", "music radio",
+        "chinese", "china", "internet radio",
+        "far-east", "acir", "abc", "ac", "2 stations",
+        // 省份/城市不是风格
+        "北京", "上海", "天津", "重庆", "河北", "山西", "辽宁", "吉林", "黑龙江",
+        "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南",
+        "广东", "广西", "海南", "四川", "贵州", "云南", "西藏", "陕西", "甘肃",
+        "青海", "宁夏", "新疆", "内蒙古", "香港", "澳门", "台湾",
+        // 台名/口号误入风格
+        "中国之声", "1008可乐台", "5g智慧电台", "国家电台", "地方台"
+    )
+
+    private val COUNTRY_INVALID = setOf(
+        "中文", "汉语", "普通话", "粤语", "英语", "日语", "韩语", "法语", "德语",
+        "西班牙语", "俄语", "葡萄牙语", "阿拉伯语", "新闻", "音乐", "交通", "综合",
+        "体育", "财经", "生活", "少儿", "电影", "宗教", "流行", "摇滚", "爵士"
     )
 
     /** 国家/地区：英文全称、缩写、中文别名 → 中文主词 */
@@ -362,9 +380,17 @@ object TagNormalizer {
         "canada" to "english", "american" to "english", "ingles" to "english",
         "chinese" to "chinese", "mandarin" to "chinese", "中文" to "chinese",
         "普通话" to "chinese", "国语" to "chinese", "汉语" to "chinese",
-        "zh" to "chinese", "chi" to "chinese", "china" to "chinese",
+        "zh" to "chinese", "chi" to "chinese", "china" to "chinese", "中国" to "chinese",
         "cantonese" to "cantonese", "cantonce" to "cantonese",
         "粤语" to "cantonese", "廣東話" to "cantonese", "yue" to "cantonese",
+        "guangdong" to "cantonese", "hokkien" to "hokkien", "min nan" to "hokkien",
+        "hakka" to "hakka", "客家话" to "hakka",
+        "chaoshan dialect" to "teochew", "teochew" to "teochew", "潮汕话" to "teochew",
+        "uyghur" to "uyghur", "维吾尔语" to "uyghur",
+        "tibetan" to "tibetan", "藏语" to "tibetan",
+        "mongolian" to "mongolian", "蒙古语" to "mongolian",
+        "kazakh" to "kazakh", "哈萨克语" to "kazakh",
+        "indian" to "hindi", "bollywood" to "hindi", "desi" to "hindi",
         "spanish" to "spanish", "español" to "spanish", "espanol" to "spanish",
         "castellano" to "spanish", "castilian" to "spanish", "espanish" to "spanish",
         "espaňol" to "spanish", "españa" to "spanish", "espana" to "spanish",
@@ -378,7 +404,7 @@ object TagNormalizer {
         "uruguay" to "spanish", "paraguay" to "spanish", "ecuador" to "spanish",
         "german" to "german", "deutsch" to "german", "deutch" to "german",
         "de" to "german", "swiss german" to "german", "deutsch fränkisch" to "german",
-        "german austrian" to "german",
+        "german austrian" to "german", "gernan" to "german",
         "french" to "french", "français" to "french", "francais" to "french",
         "francaise" to "french", "francés" to "french", "frances" to "french",
         "franch" to "french", "fench" to "french", "frenc" to "french",
@@ -387,10 +413,13 @@ object TagNormalizer {
         "portugues" to "portuguese", "brazilian portuguese" to "portuguese",
         "português brasil" to "portuguese", "brazilian" to "portuguese",
         "brasileiro" to "portuguese", "brasil" to "portuguese", "brazil" to "portuguese",
+        "pt-br" to "portuguese", "pt" to "portuguese",
         "italian" to "italian", "italiano" to "italian", "it" to "italian",
         "japanese" to "japanese", "日本語" to "japanese", "jp" to "japanese",
-        "korean" to "korean", "한국어" to "korean", "kr" to "korean",
+        "japan" to "japanese", "japones" to "japanese",
+        "korean" to "korean", "한국어" to "korean", "kr" to "korean", "korea" to "korean",
         "russian" to "russian", "русский" to "russian", "rus" to "russian", "ru" to "russian",
+        "ру" to "russian", "язык: ру" to "russian",
         "arabic" to "arabic", "العربية" to "arabic", "عربي" to "arabic",
         "arabi" to "arabic", "ar" to "arabic", "moroccan arabic" to "arabic",
         "tunisian" to "arabic", "hindi" to "hindi", "हिन्दी" to "hindi",
@@ -420,7 +449,7 @@ object TagNormalizer {
         "azer" to "azerbaijani", "azr" to "azerbaijani",
         "armenian" to "armenian", "georgian" to "georgian",
         "kazakh" to "kazakh", "uzbek" to "uzbek", "mongolian" to "mongolian",
-        "ukrainian" to "ukrainian", "українська" to "ukrainian",
+        "ukrainian" to "ukrainian", "українська" to "ukrainian", "украина" to "ukrainian",
         "belarusian" to "belarusian", "lithuanian" to "lithuanian",
         "latvian" to "latvian", "estonian" to "estonian",
         "estonia" to "estonian", "finland" to "finnish", "finnish" to "finnish",
@@ -431,7 +460,7 @@ object TagNormalizer {
         "catalan" to "catalan", "catalá" to "catalan", "català" to "catalan",
         "basque" to "basque", "euskera" to "basque", "galician" to "galician",
         "esperanto" to "esperanto", "latin" to "latin",
-        "indonesian" to "indonesian", "bahasa indonesia" to "indonesian",
+        "indonesian" to "indonesian", "bahasa indonesia" to "indonesian", "id" to "indonesian",
         "malay" to "malay", "bahasa melayu" to "malay",
         "javanese" to "javanese", "sundanese" to "sundanese",
         "filipino" to "filipino", "tagalog" to "filipino",
@@ -449,7 +478,14 @@ object TagNormalizer {
         "creole" to "creole", "berber" to "berber", "berbere" to "berber",
         "guarani" to "guarani", "quechua" to "quechua", "aymara" to "aymara",
         "nahuatl" to "nahuatl", "maori" to "maori", "hawaiian" to "hawaiian",
-        "aboriginal" to "aboriginal", "aboriginal languages" to "aboriginal"
+        "aboriginal" to "aboriginal", "aboriginal languages" to "aboriginal",
+        "bajau" to "bajau", "dusun" to "dusun", "fulani" to "fulani",
+        "kachin" to "kachin", "kadazan" to "kadazan", "kreyol" to "creole",
+        "kyrgyz" to "kyrgyz", "ladino" to "ladino", "lisu" to "lisu",
+        "murut" to "murut", "rungus" to "rungus", "sindhi" to "sindhi",
+        "standard moroccan amazigh" to "berber", "tshivenḓa" to "venda",
+        "turkmen" to "turkmen", "zaiwa" to "zaiwa", "sepedi" to "northern sotho",
+        "türkish" to "turkish"
     )
 
     private val LANGUAGE_PREFIXES: List<Pair<String, String>> = listOf(
@@ -506,11 +542,22 @@ object TagNormalizer {
         "info" to "news", "新闻" to "news", "local news" to "news",
         "news talk" to "news",
         "talk" to "talk", "talk radio" to "talk", "谈话" to "talk",
+        "traffic" to "traffic", "交通" to "traffic",
+        "traffic radio broadcast" to "traffic", "traffic information" to "traffic",
+        "full service" to "full service", "综合" to "full service",
+        "lifestyle" to "lifestyle", "economics" to "economics",
+        "agriculture" to "agriculture", "literature" to "literature",
+        "storytelling" to "storytelling", "anime" to "anime",
+        "children" to "children", "tv" to "tv",
+        "crosstalk" to "crosstalk", "相声" to "crosstalk",
+        "adult contemporary" to "adult contemporary",
+        "audiobook" to "audiobook", "audiobooks" to "audiobook", "有声书" to "audiobook",
         "music" to "music", "música" to "music", "musica" to "music", "音乐" to "music",
         "pop" to "pop", "pop music" to "pop", "música pop" to "pop",
         "musica pop" to "pop", "top 40" to "pop", "top40" to "pop",
         "top hits" to "pop", "hits" to "pop", "charts" to "pop",
         "top charts" to "pop", "chart" to "pop", "流行" to "pop",
+        "流行音乐" to "pop", "电影" to "soundtrack", "天主" to "religious",
         "rock" to "rock", "rock music" to "rock", "pop rock" to "rock",
         "classic rock" to "rock", "hard rock" to "rock", "摇滚" to "rock",
         "alternative rock" to "alternative",
@@ -598,12 +645,16 @@ object TagNormalizer {
     fun country(raw: String?): String? {
         val cleaned = clean(raw ?: return null)
         if (cleaned.isBlank()) return null
+        // 先按国家词库匹配（china 也可作为国家）
         COUNTRY[cleaned]?.let { return it }
         val noThe = cleaned.removePrefix("the ").trim()
         COUNTRY[noThe]?.let { return it }
         val base = cleaned.substringBefore('(').trim()
         COUNTRY[base]?.let { return it }
         COUNTRY[base.removePrefix("the ").trim()]?.let { return it }
+        // 语言/风格/省份误入国家字段时丢弃，避免下拉出现“中文”
+        if (cleaned in COUNTRY_INVALID) return null
+        if (LANGUAGE_EXACT.containsKey(cleaned) || GENRE_EXACT.containsKey(cleaned)) return null
         return raw.trim()
     }
 
@@ -656,7 +707,7 @@ object TagNormalizer {
         val token = clean(raw)
         if (token.isBlank()) return null
         if (token in GENRE_NOISE || token.contains("http") || token.contains("www.")) return null
-        if (FREQ.matches(token) || token.length <= 1) return null
+        if (FREQ.matches(token) || BITRATE.matches(token) || CHANNEL.matches(token) || token.length <= 1) return null
         GENRE_EXACT[token]?.let { return it }
         val base = token.substringBefore('(').trim()
         GENRE_EXACT[base]?.let { return it }

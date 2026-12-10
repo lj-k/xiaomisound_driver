@@ -13,7 +13,7 @@ import com.radio.xiaomiapp.data.entity.SpeakerDevice
 
 /**
  * 设备列表适配器
- * 版本：0.1.0
+ * 版本：0.1.5
  */
 class DeviceAdapter(
     private val onSetDefault: (SpeakerDevice) -> Unit,

@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 定时任务 DAO
- * 版本：0.1.0
+ * 版本：0.1.5
  */
 @Dao
 interface ScheduleTaskDao {
@@ -48,4 +48,11 @@ interface ScheduleTaskDao {
 
     @Query("UPDATE schedule_tasks SET lastResult = :result, lastRunAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun setLastResult(id: Long, result: String, now: Long = System.currentTimeMillis())
+
+    /** 清理重复电台时，把定时任务重定向到保留行 */
+    @Query("UPDATE schedule_tasks SET sourceId = :toId, updatedAt = :now WHERE sourceId IN (:fromIds)")
+    suspend fun reassignSource(fromIds: List<Long>, toId: Long, now: Long = System.currentTimeMillis())
+
+    @Query("SELECT DISTINCT sourceId FROM schedule_tasks")
+    suspend fun referencedSourceIds(): List<Long>
 }

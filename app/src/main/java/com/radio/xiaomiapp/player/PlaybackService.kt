@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -41,7 +42,7 @@ import kotlinx.coroutines.withContext
 /**
  * 播放前台服务：本地 ExoPlayer 与 DLNA 音箱播放
  * 0.1.3：规范化 MediaStyle 媒体通知，澎湃OS/红米K60U 超级岛将自动展示播放卡片。
- * 版本：0.1.4
+ * 版本：0.1.5
  */
 class PlaybackService : Service() {
 
@@ -56,18 +57,45 @@ class PlaybackService : Service() {
         const val ACTION_TOGGLE = "com.radio.xiaomiapp.action.TOGGLE"
         const val ACTION_STOP = "com.radio.xiaomiapp.action.STOP"
         const val ACTION_VOLUME = "com.radio.xiaomiapp.action.VOLUME"
+        const val ACTION_PREPARE_TIMESHIFT = "com.radio.xiaomiapp.action.PREPARE_TIMESHIFT"
 
         const val EXTRA_STATION_ID = "station_id"
         const val EXTRA_DEVICE_ID = "device_id"
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
+        const val EXTRA_USE_TIMESHIFT = "use_timeshift"
+        const val EXTRA_PRELOAD_MINUTES = "preload_minutes"
 
-        fun play(context: Context, stationId: Long, deviceId: Long?, volume: Int? = null): Boolean {
+        fun play(
+            context: Context,
+            stationId: Long,
+            deviceId: Long?,
+            volume: Int? = null,
+            useTimeshift: Boolean = false
+        ): Boolean {
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_PLAY
                 putExtra(EXTRA_STATION_ID, stationId)
                 putExtra(EXTRA_DEVICE_ID, deviceId ?: -1L)
+                putExtra(EXTRA_USE_TIMESHIFT, useTimeshift)
                 if (volume != null) putExtra(EXTRA_VOLUME, volume)
+            }
+            return start(context, intent)
+        }
+
+        /** 定时预缓冲：提前把流录制到本地，开始时间播放延迟音频 */
+        fun prepareTimeshift(
+            context: Context,
+            stationId: Long,
+            deviceId: Long?,
+            preloadMinutes: Int
+        ): Boolean {
+            if (preloadMinutes <= 0) return false
+            val intent = Intent(context, PlaybackService::class.java).apply {
+                action = ACTION_PREPARE_TIMESHIFT
+                putExtra(EXTRA_STATION_ID, stationId)
+                putExtra(EXTRA_DEVICE_ID, deviceId ?: -1L)
+                putExtra(EXTRA_PRELOAD_MINUTES, preloadMinutes)
             }
             return start(context, intent)
         }
@@ -106,6 +134,9 @@ class PlaybackService : Service() {
     private var foregroundStarted = false
     private var mediaSession: MediaSessionCompat? = null
     private var audioFocus: AudioFocusManager? = null
+    private var timeshift: TimeshiftRelay? = null
+    private var timeshiftStationId: Long = -1L
+    private var timeshiftWakeLock: PowerManager.WakeLock? = null
 
     /** 媒体通知的大图：无专辑图时使用应用图标，保证超级岛播放卡片完整 */
     private val defaultArtwork by lazy {
@@ -131,10 +162,18 @@ class PlaybackService : Service() {
                 val stationId = intent.getLongExtra(EXTRA_STATION_ID, -1)
                 val deviceId = intent.getLongExtra(EXTRA_DEVICE_ID, -1).takeIf { it > 0 }
                 val volume = intent.getIntExtra(EXTRA_VOLUME, -1)
+                val useTimeshift = intent.getBooleanExtra(EXTRA_USE_TIMESHIFT, false)
                 if (volume in 0..100) {
                     PlayerStateHolder.update { it.copy(volume = volume) }
                 }
-                if (stationId > 0) startPlayback(stationId, deviceId)
+                if (stationId > 0) startPlayback(stationId, deviceId, useTimeshift)
+            }
+            ACTION_PREPARE_TIMESHIFT -> {
+                ensureForeground("预缓冲中…", "正在连接并录制音频流")
+                val stationId = intent.getLongExtra(EXTRA_STATION_ID, -1)
+                val deviceId = intent.getLongExtra(EXTRA_DEVICE_ID, -1).takeIf { it > 0 }
+                val minutes = intent.getIntExtra(EXTRA_PRELOAD_MINUTES, 2)
+                if (stationId > 0) startTimeshiftPrepare(stationId, deviceId, minutes)
             }
             ACTION_PAUSE -> pausePlayback()
             ACTION_RESUME -> resumePlayback()
@@ -147,7 +186,9 @@ class PlaybackService : Service() {
             else -> Unit
         }
         // 空闲状态下的音量/暂停等命令不保留常驻通知
-        if (intent?.action != ACTION_PLAY && wasIdle &&
+        if (intent?.action != ACTION_PLAY &&
+            intent?.action != ACTION_PREPARE_TIMESHIFT &&
+            wasIdle &&
             PlayerStateHolder.state.value.status == PlayerStateHolder.Status.IDLE
         ) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -162,6 +203,7 @@ class PlaybackService : Service() {
     override fun onDestroy() {
         sessionId++
         playJob?.cancel()
+        stopTimeshift()
         releaseLocalPlayer()
         relay.stop()
         val dlna = dlnaClient
@@ -282,10 +324,84 @@ class PlaybackService : Service() {
 
     // ============ 播放流程 ============
 
-    private fun startPlayback(stationId: Long, deviceId: Long?) {
+    /** 定时预缓冲：开始把上游流录制到本地文件，但不播放 */
+    private fun startTimeshiftPrepare(stationId: Long, deviceId: Long?, minutes: Int) {
+        playJob?.cancel()
+        stopEngines()
+        stopTimeshift()
+        playJob = scope.launch {
+            try {
+                val app = application as RadioApplication
+                val station = withContext(Dispatchers.IO) { app.stationRepository.getById(stationId) }
+                    ?: run {
+                        AppLog.w(TAG, "预缓冲电台不存在 id=$stationId")
+                        return@launch
+                    }
+                val resolved = withContext(Dispatchers.IO) {
+                    PlaylistParser.resolvePlayableUrl(station.streamUrl)
+                }
+                if (resolved.contains(".m3u8", true) ||
+                    station.streamFormat.equals("HLS", true) ||
+                    station.codec.equals("HLS", true)
+                ) {
+                    // HLS 是分片清单，不能按字节录制为延迟流，到点直接走实时流
+                    AppLog.w(TAG, "HLS 电台不支持预缓冲，将使用实时流：${station.name}")
+                    return@launch
+                }
+                acquireTimeshiftWakeLock()
+                val relay = TimeshiftRelay(applicationContext)
+                if (relay.start(resolved, station.bitrate)) {
+                    timeshift = relay
+                    timeshiftStationId = station.id
+                    updateNotification("预缓冲中…", "${station.name} · ${minutes}分钟")
+                    AppLog.i(TAG, "任务预缓冲开始 ${station.name}，${minutes} 分钟")
+                } else {
+                    AppLog.w(TAG, "任务预缓冲启动失败 ${station.name}")
+                    releaseTimeshiftWakeLock()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "预缓冲异常", e)
+            }
+        }
+    }
+
+    private fun stopTimeshift() {
+        timeshift?.stop()
+        timeshift = null
+        timeshiftStationId = -1L
+        releaseTimeshiftWakeLock()
+    }
+
+    /** 预缓冲/延迟播放期间保持 CPU 与网络唤醒，避免锁屏后录制中断 */
+    private fun acquireTimeshiftWakeLock() {
+        if (timeshiftWakeLock?.isHeld == true) return
+        runCatching {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            timeshiftWakeLock = power.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "XiaomiRadio:timeshift"
+            ).apply {
+                setReferenceCounted(false)
+                acquire(2 * 60 * 60 * 1000L)
+            }
+        }.onFailure { AppLog.w(TAG, "预缓冲唤醒锁申请失败: ${it.message}") }
+    }
+
+    private fun releaseTimeshiftWakeLock() {
+        runCatching { timeshiftWakeLock?.takeIf { it.isHeld }?.release() }
+        timeshiftWakeLock = null
+    }
+
+    private fun startPlayback(stationId: Long, deviceId: Long?, useTimeshift: Boolean = false) {
         playJob?.cancel()
         sessionId++
         val currentSession = sessionId
+        val relay = timeshift
+        val canUseTimeshift = useTimeshift && relay != null && relay.isReady &&
+            timeshiftStationId == stationId
+        if (!canUseTimeshift) stopTimeshift()
 
         playJob = scope.launch {
             try {
@@ -325,10 +441,18 @@ class PlaybackService : Service() {
                 }
                 updateNotification(station.name, "正在缓冲…")
 
-                val resolvedUrl = withContext(Dispatchers.IO) {
+                val timeshiftUrl = if (canUseTimeshift) relay?.streamUrl() else null
+                if (canUseTimeshift && timeshiftUrl == null) {
+                    AppLog.w(TAG, "预缓冲地址不可用，回退实时流")
+                    stopTimeshift()
+                }
+                val resolvedUrl = timeshiftUrl ?: withContext(Dispatchers.IO) {
                     PlaylistParser.resolvePlayableUrl(station.streamUrl)
                 }
                 if (currentSession != sessionId) return@launch
+                if (timeshiftUrl != null) {
+                    AppLog.i(TAG, "使用预缓冲延迟流 ${station.name}")
+                }
 
                 if (device != null && device.canCast) {
                     if (resolvedUrl.contains(".m3u8", true)) {
@@ -553,6 +677,7 @@ class PlaybackService : Service() {
     private fun stopPlayback(notify: Boolean) {
         sessionId++
         playJob?.cancel()
+        stopTimeshift()
         stopEngines()
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE, error = null) }
         syncMediaSession()

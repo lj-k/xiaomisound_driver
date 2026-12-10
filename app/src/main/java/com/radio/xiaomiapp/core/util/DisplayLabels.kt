@@ -3,12 +3,13 @@ package com.radio.xiaomiapp.core.util
 /**
  * 展示名称映射（筛选下拉与列表共用）
  * 0.1.3：补齐国家/语言/风格的归一化主词展示。
- * 版本：0.1.3
+ * 版本：0.1.5
  */
 object DisplayLabels {
 
     fun provider(id: String): String = when (id) {
         "manual" -> "手动"
+        "builtin" -> "内置"
         "radio_browser" -> "Radio Browser 中文"
         "radio_browser_global" -> "Radio Browser 全球"
         "wangroyal" -> "华语（WangRoyal）"
@@ -136,6 +137,28 @@ object DisplayLabels {
         "finnish" -> "芬兰语"
         "javanese" -> "爪哇语"
         "sundanese" -> "巽他语"
+        "hokkien" -> "闽南语"
+        "hakka" -> "客家话"
+        "teochew" -> "潮汕话"
+        "uyghur" -> "维吾尔语"
+        "tibetan" -> "藏语"
+        "mongolian" -> "蒙古语"
+        "kazakh" -> "哈萨克语"
+        "bajau" -> "巴瑶语"
+        "dusun" -> "杜顺语"
+        "fulani" -> "富拉语"
+        "kachin" -> "景颇语"
+        "kadazan" -> "卡达山语"
+        "kyrgyz" -> "吉尔吉斯语"
+        "ladino" -> "拉迪诺语"
+        "lisu" -> "傈僳语"
+        "murut" -> "毛律语"
+        "rungus" -> "龙古斯语"
+        "sindhi" -> "信德语"
+        "turkmen" -> "土库曼语"
+        "zaiwa" -> "载瓦语"
+        "venda" -> "文达语"
+        "northern sotho" -> "北索托语"
         else -> token
     }
 
@@ -143,6 +166,19 @@ object DisplayLabels {
         "news" -> "新闻"
         "talk" -> "谈话"
         "music" -> "音乐"
+        "traffic" -> "交通"
+        "full service" -> "综合"
+        "lifestyle" -> "生活"
+        "economics" -> "财经"
+        "agriculture" -> "农业"
+        "literature" -> "文学"
+        "storytelling" -> "故事"
+        "anime" -> "动漫"
+        "children" -> "少儿"
+        "tv" -> "电视"
+        "crosstalk" -> "相声"
+        "adult contemporary" -> "成人当代"
+        "audiobook" -> "有声书"
         "pop" -> "流行"
         "rock" -> "摇滚"
         "dance" -> "舞曲"

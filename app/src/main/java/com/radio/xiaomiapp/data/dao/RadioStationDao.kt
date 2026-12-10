@@ -11,12 +11,13 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 电台 DAO
- * 版本：0.1.3
+ * 版本：0.1.5
  */
 @Dao
 interface RadioStationDao {
 
-    @Query("SELECT * FROM radio_sources ORDER BY isFavorite DESC, name COLLATE NOCASE ASC")
+    /** 固定按名称排序，不随收藏/最近播放动态重排 */
+    @Query("SELECT * FROM radio_sources ORDER BY name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<RadioStation>>
 
     @Query("SELECT * FROM radio_sources")
@@ -72,6 +73,9 @@ interface RadioStationDao {
 
     @Query("DELETE FROM radio_sources WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM radio_sources WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
     @Query("DELETE FROM radio_sources WHERE source = :source")
     suspend fun deleteBySource(source: String)

@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 设备管理
- * 版本：0.1.0
+ * 版本：0.1.5
  */
 class DevicesActivity : AppCompatActivity() {
 
@@ -55,6 +55,10 @@ class DevicesActivity : AppCompatActivity() {
                     if (discovered != null) {
                         viewModel.saveDiscovered(discovered)
                         if (!discovered.canCast) {
+                            com.radio.xiaomiapp.core.log.AppLog.w(
+                                "DevicesActivity",
+                                "设备 ${discovered.name}(${discovered.ip}) 未发现 DLNA 控制地址，仅记录不可投播"
+                            )
                             Toast.makeText(
                                 this,
                                 "已记录该设备，但未发现 DLNA 控制地址，无法由音箱播放",

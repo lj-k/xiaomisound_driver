@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 
 /**
  * 网络收音机电台实体（沿用旧表名与旧列名以支持无损升级）
- * 版本：0.1.0
+ * 版本：0.1.5
  */
 @Entity(
     tableName = "radio_sources",
@@ -30,6 +30,9 @@ data class RadioStation(
     val description: String? = null,
 
     val website: String? = null,
+
+    /** 节目单/官网地址，播放时可自动刷新 */
+    val programUrl: String? = null,
 
     val iconUrl: String? = null,
 
@@ -78,6 +81,7 @@ data class RadioStation(
         const val STATUS_DETECTING = "DETECTING"
 
         const val SOURCE_MANUAL = "manual"
+        const val SOURCE_BUILTIN = "builtin"
         const val SOURCE_RADIO_BROWSER = "radio_browser"
         const val SOURCE_WANGROYAL = "wangroyal"
         const val SOURCE_PUDONE = "pudone"
