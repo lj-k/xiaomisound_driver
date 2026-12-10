@@ -15,7 +15,7 @@
 - “添加为定时任务”预填当前电台与输出设备；定时选台弹窗支持搜索/筛选
 - 定时卡片展示名称、电台、设备、起止时间、重复规则、启用、下次触发、最近执行结果
 - 运行日志：内存环形缓冲 + 文件滚动 + 崩溃捕获 + 一键导出分享
-- 桌面小组件（4x1 / 2x2 自适应）+ 澎湃OS 焦点通知参数（可降级）
+- 桌面小组件（4x1 / 2x2 两个 Provider）+ 澎湃OS 焦点通知参数（可降级）
 - Room v2 迁移（1→2）：增量加列、重复 streamUrl 去重、定时引用重定向、唯一索引
 
 ### 修复
@@ -30,8 +30,9 @@
 ### 构建与发布
 - 工具链：Gradle 8.14 + AGP 8.13.2 + Kotlin 2.2.0 + KSP 2.2.0-2.0.2 + JDK17
 - compileSdk/targetSdk=36（Android 16），minSdk=24
-- R8 混淆 + 资源收缩，release APK 约 3.1MB（0.0.1 为 8.0MB）
+- R8 混淆 + 资源收缩，release APK 3,289,698 字节（约 3.14MB；0.0.1 为 8.0MB）
 - 签名：RSA 2048（`app/release-key.jks`，不进入版本库）
+- 校验：versionCode=100 / versionName=0.1.0 / targetSdk=36 / minSdk=24；SHA256 `cda0244965bd4c9e671452531ee39f798e93cdae3b7b7121efc7c1a1ab80be6e`
 - 单元测试 26 项通过（含 Room 1→2 迁移 SQL 验证）
 - 接入 MediaSessionCompat + MediaStyle 通知；新增 AudioFocusManager（DLNA）
 

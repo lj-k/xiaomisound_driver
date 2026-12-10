@@ -1,6 +1,7 @@
 # Build output
 /app/build/
 /build/
+/.kotlin/
 
 # IDE
 .gradle/
