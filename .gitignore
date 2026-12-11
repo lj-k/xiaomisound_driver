@@ -43,3 +43,5 @@
 # External native build
 .externalNativeBuild/
 .cxx/
+
+/miplay-core/build/
