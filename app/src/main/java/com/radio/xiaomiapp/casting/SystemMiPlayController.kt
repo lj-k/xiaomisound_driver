@@ -6,7 +6,7 @@ import com.radio.xiaomiapp.core.log.AppLog
 /**
  * 系统小米妙播入口：通过 HyperOS 系统内置的 MiplayAudioManager 打开设备选择器。
  * 官方 SDK 需要开发者平台权限；未授权时 openRoutePicker 返回 -2。
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 object SystemMiPlayController {
 

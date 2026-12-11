@@ -7,7 +7,7 @@ import com.radio.xiaomiapp.core.log.AppLog
 
 /**
  * 蓝牙输出：打开系统蓝牙设置，由系统把本机音频路由到已配对音箱。
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 object BluetoothCastController {
 

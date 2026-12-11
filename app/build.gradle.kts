@@ -20,8 +20,8 @@ android {
         applicationId = "com.radio.xiaomiapp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 106
-        versionName = "0.1.6"
+        versionCode = 107
+        versionName = "0.1.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -93,6 +93,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":miplay-core"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.constraintlayout:constraintlayout:2.2.1")

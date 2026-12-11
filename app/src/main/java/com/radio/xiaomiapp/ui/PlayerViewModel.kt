@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -267,7 +267,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 // 自动保存识别为小米且可投播的设备；无默认设备时自动设为默认
-                val xiaomi = devices.filter { it.isLikelyXiaomi && it.canCast }
+                val xiaomi = devices.filter {
+                    it.isLikelyXiaomi &&
+                        (it.canCast || it.channels.contains(SpeakerDiscovery.Channel.MIPLAY))
+                }
                 if (xiaomi.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
                         runCatching {

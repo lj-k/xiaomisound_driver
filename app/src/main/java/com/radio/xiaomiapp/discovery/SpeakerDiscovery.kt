@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 小爱音箱局域网发现：SSDP + mDNS（MiIO/MIoT/AirPlay）+ MiIO UDP 54321 三通道
- * 版本：0.1.4
+ * 版本：0.1.7
  */
 class SpeakerDiscovery(private val context: Context) {
 
@@ -38,7 +38,7 @@ class SpeakerDiscovery(private val context: Context) {
         private const val MDNS_RAOP = "_raop._tcp."
     }
 
-    enum class Channel { SSDP, MDNS, MIIO, AIRPLAY }
+    enum class Channel { SSDP, MDNS, MIIO, AIRPLAY, MIPLAY }
 
     data class DiscoveredSpeaker(
         val ip: String,
@@ -164,7 +164,26 @@ class SpeakerDiscovery(private val context: Context) {
                     }
                 }
 
-                listOf(ssdpJob, mdnsJob, miioJob).awaitAll()
+                val miplayJob = async {
+                    runCatching {
+                        com.suitius.dlnacast.network.MiPlayMdnsDiscovery(context)
+                            .discover(3000)
+                            .forEach { renderer ->
+                                devices.compute(renderer.host) { _, existing ->
+                                    val device = existing ?: MutableDevice(renderer.host)
+                                    if (device.name.isNullOrBlank()) device.name = renderer.name
+                                    device.channels += Channel.MIPLAY
+                                    device.isXiaomi = true
+                                    device
+                                }
+                                publish()
+                            }
+                    }.onFailure {
+                        AppLog.w(TAG, "MiPlay mDNS 扫描失败: ${it.message}")
+                    }
+                }
+
+                listOf(ssdpJob, mdnsJob, miioJob, miplayJob).awaitAll()
             }
             publish()
             Report(devices.values.map { it.toImmutable() }, errors, true, cancelled)

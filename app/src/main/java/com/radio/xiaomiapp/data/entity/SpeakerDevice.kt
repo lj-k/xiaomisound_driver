@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 
 /**
  * 音箱设备实体（沿用旧表名与旧列名以支持无损升级）
- * 版本：0.1.0
+ * 版本：0.1.7
  */
 @Entity(
     tableName = "speaker_devices",
@@ -54,10 +54,14 @@ data class SpeakerDevice(
     /** UPnP UDN */
     val udn: String? = null,
 
-    /** 能力标识：dlna/miio/airplay */
+    /** 能力标识：dlna/miio/airplay/miplay */
     val capabilities: String? = null,
 
     val lastSeenAt: Long? = null
 ) {
     val canCast: Boolean get() = !dlnaControlUrl.isNullOrBlank()
+
+    /** 是否支持 MiPlay 私有协议直投（由 mDNS `_mi-connect`/`_lyra-mdns` 发现） */
+    val supportsMiPlay: Boolean
+        get() = capabilities?.split(',')?.any { it.trim().equals("miplay", true) } == true
 }

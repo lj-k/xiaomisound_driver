@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * 统一投放映射与路由单元测试
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 class CastDiscoveryTest {
 
@@ -78,6 +78,23 @@ class CastDiscoveryTest {
         val route = CastRouter.route(device)
         assertTrue(route is CastRoute.Unsupported)
         assertTrue((route as CastRoute.Unsupported).reason.contains("系统小米妙播"))
+    }
+
+    @Test
+    fun miplayChannelIsPlayableDirect() {
+        val list = CastDiscovery.fromDiscovered(
+            listOf(
+                speaker(
+                    "192.168.1.13",
+                    "小米音箱",
+                    setOf(SpeakerDiscovery.Channel.MIPLAY)
+                )
+            )
+        )
+        val device = list.first { it.host == "192.168.1.13" }
+        assertEquals(CastProtocol.MIPLAY, device.protocol)
+        assertTrue(device.canPlay)
+        assertEquals(CastRoute.MiPlay("192.168.1.13"), CastRouter.route(device))
     }
 
     @Test

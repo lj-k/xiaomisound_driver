@@ -2,7 +2,7 @@ package com.radio.xiaomiapp.casting
 
 /**
  * 统一投放设备模型：不同局域网协议最终都映射为该模型。
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 data class CastDevice(
     val id: String,

@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "XiaomiRadio"
 include(":app")
+include(":miplay-core")

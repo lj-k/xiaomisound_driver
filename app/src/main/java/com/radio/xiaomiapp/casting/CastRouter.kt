@@ -3,7 +3,7 @@ package com.radio.xiaomiapp.casting
 /**
  * 统一投放路由：根据协议把设备交给对应控制器。
  * 目前 DLNA/系统妙播/蓝牙可用；AirPlay、本地 MiPlay 发送端待接入。
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 sealed interface CastRoute {
     data class Dlna(
@@ -12,6 +12,8 @@ sealed interface CastRoute {
     ) : CastRoute
 
     data object SystemMiPlay : CastRoute
+
+    data class MiPlay(val host: String) : CastRoute
 
     data object Bluetooth : CastRoute
 
@@ -31,6 +33,12 @@ object CastRouter {
         }
 
         CastProtocol.SYSTEM_MIPLAY -> CastRoute.SystemMiPlay
+
+        CastProtocol.MIPLAY -> {
+            val host = device.host
+            if (host.isNullOrBlank()) CastRoute.Unsupported("MiPlay 设备缺少 IP 地址")
+            else CastRoute.MiPlay(host)
+        }
 
         CastProtocol.BLUETOOTH -> CastRoute.Bluetooth
 

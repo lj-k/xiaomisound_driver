@@ -1,6 +1,27 @@
 # Changelog
 
-> 版本号：0.1.6
+> 版本号：0.1.7
+
+## 0.1.7 (2026-12-11)
+
+### 新增
+- 小米妙播（MiPlay）App 内直投（实验）：新增 `:miplay-core` 模块，构建时直接同步 `third_party/miplayforwindows/android` 的上游 `miplay/` 源码，保持更新能力
+- ExoPlayer PCM 分流：Sonic 重采样到 48kHz，`TeeAudioProcessor` 复制 PCM 到 MiPlay 会话；本地默认静音，失败自动恢复手机播放
+- MiPlay mDNS 发现（`_mi-connect._udp`、`_lyra-mdns._udp`）接入统一扫描，设备能力标识 `miplay`；设备管理显示“小米妙播直连”
+- 统一投放新增 `CastProtocol.MIPLAY` 与 `CastRoute.MiPlay`；播放/暂停/停止/音量复用 MiPlay 会话控制
+- 新增 `MiPlayPcmSink`、`MiPlayRenderersFactory`、`MiPlayEngine`、`MiPlayDiscovery`，上游代码只通过 Gradle Sync 读取，主仓库不复制
+
+### 说明
+- MiPlay 私有协议仅在 LX06 固件 1.94.13 上由上游实听验证；其他型号/固件需真机测试
+- 本版本无真机验证；若连接/鉴权失败，自动回退手机本地播放并提示原因
+- 本地播放默认静音以避免与音箱重复出声；投送失败后恢复本地音量
+- 上游代码无许可证但已获作者授权；仍需评估小米协议/服务条款
+
+### 构建
+- versionCode=107 / versionName=0.1.7
+- JVM 单测：待构建后填写
+- Release APK：待构建后填写
+- 签名：RSA 2048，CN=XiaomiSoundDriver，与 0.1.0~0.1.6 一致
 
 ## 0.1.6 (2026-12-11)
 

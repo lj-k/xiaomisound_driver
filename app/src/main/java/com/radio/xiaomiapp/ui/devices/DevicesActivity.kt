@@ -18,12 +18,13 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
 import com.radio.xiaomiapp.databinding.ActivityDevicesBinding
+import com.radio.xiaomiapp.discovery.SpeakerDiscovery
 import com.radio.xiaomiapp.ui.PlayerViewModel
 import kotlinx.coroutines.launch
 
 /**
  * 设备管理
- * 版本：0.1.5
+ * 版本：0.1.7
  */
 class DevicesActivity : AppCompatActivity() {
 
@@ -54,7 +55,13 @@ class DevicesActivity : AppCompatActivity() {
                     val discovered = viewModel.discovered.value.firstOrNull { it.ip == device.ipAddress }
                     if (discovered != null) {
                         viewModel.saveDiscovered(discovered)
-                        if (!discovered.canCast) {
+                        if (discovered.channels.contains(SpeakerDiscovery.Channel.MIPLAY)) {
+                            Toast.makeText(
+                                this,
+                                "已保存小米妙播直连设备：${discovered.name}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else if (!discovered.canCast) {
                             com.radio.xiaomiapp.core.log.AppLog.w(
                                 "DevicesActivity",
                                 "设备 ${discovered.name}(${discovered.ip}) 未发现 DLNA 控制地址，仅记录不可投播"
@@ -132,10 +139,11 @@ class DevicesActivity : AppCompatActivity() {
                 launch {
                     viewModel.discovered.collect { discovered ->
                         val xiaomi = discovered.filter { device ->
-                            device.canCast && (device.isLikelyXiaomi ||
-                                device.name.contains("小爱") ||
-                                device.name.contains("xiaomi", true) ||
-                                device.name.contains("redmi", true))
+                            (device.canCast || device.channels.contains(SpeakerDiscovery.Channel.MIPLAY)) &&
+                                (device.isLikelyXiaomi ||
+                                    device.name.contains("小爱") ||
+                                    device.name.contains("xiaomi", true) ||
+                                    device.name.contains("redmi", true))
                         }
                         if (discovered.isNotEmpty()) {
                             binding.tvScanState.text = getString(R.string.devices_found_fmt, discovered.size)

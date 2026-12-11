@@ -35,7 +35,7 @@ import java.util.Locale
 
 /**
  * 播放器页：播放控制、设备切换、电台介绍与在线节目单
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 class PlayerFragment : Fragment() {
 
@@ -300,6 +300,7 @@ class PlayerFragment : Fragment() {
                     else -> {
                         val device = devices[which - 1]
                         val protocol = when {
+                            device.supportsMiPlay -> CastProtocol.MIPLAY
                             device.canCast -> CastProtocol.DLNA
                             device.capabilities?.contains("airplay", true) == true ->
                                 CastProtocol.AIRPLAY

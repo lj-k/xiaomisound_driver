@@ -6,13 +6,13 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 播放状态持有者：Service 写入，UI/小组件读取
- * 版本：0.1.0
+ * 版本：0.1.7
  */
 object PlayerStateHolder {
 
     enum class Status { IDLE, CONNECTING, BUFFERING, PLAYING, PAUSED, ERROR }
 
-    enum class Mode { LOCAL, SPEAKER }
+    enum class Mode { LOCAL, SPEAKER, MIPLAY }
 
     data class State(
         val stationId: Long = -1,

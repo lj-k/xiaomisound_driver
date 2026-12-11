@@ -5,7 +5,7 @@ import com.radio.xiaomiapp.discovery.SpeakerDiscovery
 /**
  * 统一发现映射：把现有 SSDP/mDNS 扫描结果转换为带协议标识的 CastDevice。
  * 不改变扫描行为，只统一“设备是什么协议、能不能投”的表达。
- * 版本：0.1.6
+ * 版本：0.1.7
  */
 object CastDiscovery {
 
@@ -27,6 +27,14 @@ object CastDiscovery {
                     host = device.ip,
                     controlUrl = device.avTransportUrl,
                     renderingControlUrl = device.renderingControlUrl,
+                    canPlay = true
+                )
+
+                device.channels.contains(SpeakerDiscovery.Channel.MIPLAY) -> CastDevice(
+                    id = "miplay:${device.ip}",
+                    name = device.name,
+                    protocol = CastProtocol.MIPLAY,
+                    host = device.ip,
                     canPlay = true
                 )
 

@@ -25,6 +25,9 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.radio.xiaomiapp.R
 import com.radio.xiaomiapp.RadioApplication
+import com.radio.xiaomiapp.casting.MiPlayEngine
+import com.radio.xiaomiapp.casting.MiPlayPcmSink
+import com.radio.xiaomiapp.casting.MiPlayRenderersFactory
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
@@ -42,7 +45,7 @@ import kotlinx.coroutines.withContext
 /**
  * 播放前台服务：本地 ExoPlayer 与 DLNA 音箱播放
  * 0.1.3：规范化 MediaStyle 媒体通知，澎湃OS/红米K60U 超级岛将自动展示播放卡片。
- * 版本：0.1.5
+ * 版本：0.1.7
  */
 class PlaybackService : Service() {
 
@@ -137,6 +140,7 @@ class PlaybackService : Service() {
     private var timeshift: TimeshiftRelay? = null
     private var timeshiftStationId: Long = -1L
     private var timeshiftWakeLock: PowerManager.WakeLock? = null
+    private var miPlayEngine: MiPlayEngine? = null
 
     /** 媒体通知的大图：无专辑图时使用应用图标，保证超级岛播放卡片完整 */
     private val defaultArtwork by lazy {
@@ -204,6 +208,8 @@ class PlaybackService : Service() {
         sessionId++
         playJob?.cancel()
         stopTimeshift()
+        miPlayEngine?.stop()
+        miPlayEngine = null
         releaseLocalPlayer()
         relay.stop()
         val dlna = dlnaClient
@@ -454,7 +460,9 @@ class PlaybackService : Service() {
                     AppLog.i(TAG, "使用预缓冲延迟流 ${station.name}")
                 }
 
-                if (device != null && device.canCast) {
+                if (device != null && device.supportsMiPlay) {
+                    playMiPlay(station, resolvedUrl, device, currentSession)
+                } else if (device != null && device.canCast) {
                     if (resolvedUrl.contains(".m3u8", true)) {
                         AppLog.w(TAG, "HLS 流不被 DLNA 支持，回退本地播放")
                         playLocal(station, resolvedUrl)
@@ -485,6 +493,102 @@ class PlaybackService : Service() {
                 AppLog.e(TAG, "播放流程异常", e)
                 fail(e.message ?: "播放失败")
             }
+        }
+    }
+
+    private suspend fun playMiPlay(
+        station: RadioStation,
+        url: String,
+        device: SpeakerDevice,
+        currentSession: Int
+    ) {
+        releaseDlna()
+        relay.stop()
+        withContext(Dispatchers.Main.immediate) {
+            releaseLocalPlayer()
+            val sink = MiPlayPcmSink()
+            val player = ExoPlayer.Builder(
+                this@PlaybackService,
+                MiPlayRenderersFactory(this@PlaybackService, sink)
+            ).build()
+            localPlayer = player
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> PlayerStateHolder.update {
+                            it.copy(status = PlayerStateHolder.Status.BUFFERING)
+                        }
+                        Player.STATE_READY -> PlayerStateHolder.update {
+                            if (it.mode == PlayerStateHolder.Mode.MIPLAY) {
+                                it.copy(status = PlayerStateHolder.Status.PLAYING)
+                            } else it
+                        }
+                        Player.STATE_ENDED -> PlayerStateHolder.update {
+                            it.copy(status = PlayerStateHolder.Status.IDLE)
+                        }
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    AppLog.e(TAG, "MiPlay 本地解码错误: ${error.errorCodeName}", error)
+                    PlayerStateHolder.update {
+                        it.copy(status = PlayerStateHolder.Status.ERROR, error = friendlyError(error))
+                    }
+                }
+            })
+            // 本地静音，声音只走音箱；失败时再恢复本地音量
+            player.volume = 0f
+            player.setMediaItem(MediaItem.fromUri(url))
+            player.prepare()
+            player.play()
+        }
+
+        val engine = MiPlayEngine(this@PlaybackService)
+        miPlayEngine = engine
+        val castDevice = com.radio.xiaomiapp.casting.CastDevice(
+            id = "miplay:${device.ipAddress}",
+            name = device.name,
+            protocol = com.radio.xiaomiapp.casting.CastProtocol.MIPLAY,
+            host = device.ipAddress,
+            canPlay = true
+        )
+        val result = engine.start(castDevice) { status ->
+            updateNotification(station.name, "妙播直连：$status")
+        }
+        if (currentSession != sessionId) {
+            engine.stop()
+            return
+        }
+        if (result.isFailure) {
+            val message = result.exceptionOrNull()?.message ?: "未知错误"
+            AppLog.e(TAG, "MiPlay 直投失败 ${device.name}: $message")
+            engine.stop()
+            miPlayEngine = null
+            withContext(Dispatchers.Main.immediate) {
+                localPlayer?.volume = PlayerStateHolder.state.value.volume / 100f
+            }
+            PlayerStateHolder.update {
+                it.copy(
+                    mode = PlayerStateHolder.Mode.LOCAL,
+                    deviceId = -1,
+                    deviceName = "手机本地",
+                    status = PlayerStateHolder.Status.PLAYING,
+                    error = "小米妙播直连失败，已切换手机播放：$message"
+                )
+            }
+            updateNotification(station.name, "妙播失败，手机播放")
+        } else {
+            PlayerStateHolder.update {
+                it.copy(
+                    mode = PlayerStateHolder.Mode.MIPLAY,
+                    deviceId = device.id,
+                    deviceName = device.name,
+                    status = PlayerStateHolder.Status.PLAYING,
+                    error = null
+                )
+            }
+            updateNotification(station.name, "小米妙播直连：${device.name}")
+            AppLog.i(TAG, "MiPlay 直投已建立 ${device.name}(${device.ipAddress})")
         }
     }
 
@@ -621,7 +725,10 @@ class PlaybackService : Service() {
     private fun pausePlayback() {
         val state = PlayerStateHolder.state.value
         if (state.status != PlayerStateHolder.Status.PLAYING && state.status != PlayerStateHolder.Status.BUFFERING) return
-        if (state.mode == PlayerStateHolder.Mode.LOCAL) {
+        if (state.mode == PlayerStateHolder.Mode.MIPLAY) {
+            localPlayer?.pause()
+            miPlayEngine?.pause()
+        } else if (state.mode == PlayerStateHolder.Mode.LOCAL) {
             localPlayer?.pause()
         } else {
             val client = dlnaClient
@@ -654,6 +761,16 @@ class PlaybackService : Service() {
                 }
                 scope.launch(Dispatchers.IO) { runCatching { client.play() } }
             }
+            PlayerStateHolder.Mode.MIPLAY -> {
+                if (miPlayEngine == null) {
+                    if (state.stationId > 0) {
+                        startPlayback(state.stationId, state.deviceId.takeIf { it > 0 })
+                    }
+                    return
+                }
+                localPlayer?.play()
+                miPlayEngine?.resume()
+            }
         }
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING, error = null) }
         updateNotification(state.stationName, "播放中")
@@ -669,6 +786,11 @@ class PlaybackService : Service() {
 
     private fun applyVolume(volume: Int) {
         PlayerStateHolder.update { it.copy(volume = volume) }
+        if (PlayerStateHolder.state.value.mode == PlayerStateHolder.Mode.MIPLAY) {
+            miPlayEngine?.setVolume(volume)
+            localPlayer?.volume = 0f
+            return
+        }
         localPlayer?.volume = volume / 100f
         val client = dlnaClient
         if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
@@ -692,6 +814,8 @@ class PlaybackService : Service() {
 
     private fun stopEngines() {
         audioFocus?.abandon()
+        miPlayEngine?.stop()
+        miPlayEngine = null
         releaseLocalPlayer()
         releaseDlna()
         relay.stop()
