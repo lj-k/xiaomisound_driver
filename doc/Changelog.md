@@ -17,9 +17,9 @@
 
 ### 构建
 - versionCode=106 / versionName=0.1.6
-- JVM 单测：待构建后填写
-- Release APK：待构建后填写
-- 签名：RSA 2048，CN=XiaomiSoundDriver，与 0.1.0~0.1.5 一致
+- JVM 单测 72 项全部通过（0 失败/0 跳过），新增 5 项统一投放映射/路由测试
+- Release APK 3,840,613 字节（约 3.66MB），SHA256 `fb1caa0b71080b83559597655d93a1e3df8b1ce39e5c95a92005fa63e44f1fc4`
+- 签名：RSA 2048，CN=XiaomiSoundDriver（证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`），与 0.1.0~0.1.5 一致
 
 ## 0.1.5 (2026-12-10)
 
