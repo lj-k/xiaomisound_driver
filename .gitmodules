@@ -22,3 +22,19 @@
 	path = third_party/zrimyoung-fusionplay
 	url = https://github.com/ZrimYoung/FusionPlay
 	shallow = true
+[submodule "third_party/miplayforwindows"]
+	path = third_party/miplayforwindows
+	url = https://github.com/SUlTlUS/MiPlayForWindows
+	shallow = true
+[submodule "third_party/fusionplay-android"]
+	path = third_party/fusionplay-android
+	url = https://github.com/rosienosiesie/FusionPlay-Android
+	shallow = true
+[submodule "third_party/para-miplay-bridge"]
+	path = third_party/para-miplay-bridge
+	url = https://github.com/Para-Ecoli/miplay-bridge
+	shallow = true
+[submodule "third_party/castfabric"]
+	path = third_party/castfabric
+	url = https://github.com/DjangoAILab/CastFabric
+	shallow = true

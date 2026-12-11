@@ -15,6 +15,13 @@
 - 当前可用投放：DLNA（旧音箱）、系统小米妙播（HyperOS + MediaSession）、蓝牙（系统路由）
 - 新增 5 项统一投放单测
 
+### 研究（未发布）
+- 新增 `SUlTlUS/MiPlayForWindows`、`rosienosiesie/FusionPlay-Android`、`Para-Ecoli/miplay-bridge`、`DjangoAILab/CastFabric` 子模块。
+- 关键发现：MiPlayForWindows 含完整 Android Kotlin MiPlay 发送端，但仓库未声明许可证，不能直接复制/编译。
+- CastFabric 为 MIT 服务端网关，提供 `/api/v1/playback/url` 等接口，可作为新音箱的外部投放网关。
+- 官方妙播 SDK 需开发者平台权限；未授权时 `openRoutePicker()` 返回 -2。
+- 详见 `doc/refactor/research/09_补充多协议项目分析与官方妙播API.md`。
+
 ### 构建
 - versionCode=106 / versionName=0.1.6
 - JVM 单测 72 项全部通过（0 失败/0 跳过），新增 5 项统一投放映射/路由测试
