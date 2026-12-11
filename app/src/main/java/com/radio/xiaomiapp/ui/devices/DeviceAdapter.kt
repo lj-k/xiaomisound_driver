@@ -13,7 +13,7 @@ import com.radio.xiaomiapp.data.entity.SpeakerDevice
 
 /**
  * 设备列表适配器
- * 版本：0.1.5
+ * 版本：0.1.6
  */
 class DeviceAdapter(
     private val onSetDefault: (SpeakerDevice) -> Unit,
@@ -44,7 +44,14 @@ class DeviceAdapter(
                 device.model?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
                 if (device.discoveredBy == "scan") {
                     append(" · 扫描发现")
-                    append(if (device.canCast) "，点击保存" else "，无DLNA控制地址")
+                    append(
+                        when {
+                            device.canCast -> "，点击保存"
+                            device.capabilities?.contains("airplay", true) == true -> "，仅AirPlay"
+                            device.capabilities?.contains("miio", true) == true -> "，仅小米妙播"
+                            else -> "，无DLNA控制地址"
+                        }
+                    )
                 } else {
                     append(" · ").append(if (device.canCast) "DLNA" else "无DLNA")
                 }

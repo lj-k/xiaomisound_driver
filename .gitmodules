@@ -6,3 +6,19 @@
 	path = third_party/MiXPlay
 	url = https://github.com/juneix/MiXPlay
 	shallow = true
+[submodule "third_party/zx55-miplay"]
+	path = third_party/zx55-miplay
+	url = https://github.com/Zx55/MiPlay
+	shallow = true
+[submodule "third_party/loyoi-myplay"]
+	path = third_party/loyoi-myplay
+	url = https://github.com/loyoi/myplay
+	shallow = true
+[submodule "third_party/sultius-openmiplay"]
+	path = third_party/sultius-openmiplay
+	url = https://github.com/SUlTlUS/openMiPlay
+	shallow = true
+[submodule "third_party/zrimyoung-fusionplay"]
+	path = third_party/zrimyoung-fusionplay
+	url = https://github.com/ZrimYoung/FusionPlay
+	shallow = true

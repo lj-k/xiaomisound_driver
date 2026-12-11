@@ -4,6 +4,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.radio.xiaomiapp.RadioApplication
+import com.radio.xiaomiapp.casting.BluetoothCastController
+import com.radio.xiaomiapp.casting.CastDevice
+import com.radio.xiaomiapp.casting.CastDiscovery
+import com.radio.xiaomiapp.casting.SystemMiPlayController
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.program.ProgramGuideFetcher
 import com.radio.xiaomiapp.data.entity.RadioStation
@@ -28,7 +32,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.1.5
+ * 版本：0.1.6
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -44,6 +48,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _discovered = MutableStateFlow<List<SpeakerDiscovery.DiscoveredSpeaker>>(emptyList())
     val discovered: StateFlow<List<SpeakerDiscovery.DiscoveredSpeaker>> = _discovered.asStateFlow()
+
+    private val _castDevices = MutableStateFlow<List<CastDevice>>(CastDiscovery.virtualDevices())
+    val castDevices: StateFlow<List<CastDevice>> = _castDevices.asStateFlow()
 
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
@@ -181,25 +188,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * 尝试调用系统内置的小米妙播 SDK 打开设备选择器。
-     * 妙播 SDK 未公开分发，仅在部分 HyperOS 设备/系统内置类存在时生效。
+     * 打开系统小米妙播设备选择器。
+     * 官方 SDK 需要开发者平台权限；未授权时返回 NoPermission。
      */
-    fun openMiPlayPicker(): Boolean {
-        val context = getApplication<Application>()
-        return runCatching {
-            val cls = Class.forName("com.mi.milink.miplay.MiplayAudioManager")
-            val supported = cls.getMethod("supportMiPlay", android.content.Context::class.java)
-                .invoke(null, context) as? Boolean ?: false
-            if (!supported) return false
-            val manager = cls.getConstructor(
-                android.content.Context::class.java,
-                String::class.java
-            ).newInstance(context, "xiaomiradio")
-            val result = cls.getMethod("openRoutePicker").invoke(manager) as? Int ?: -1
-            runCatching { cls.getMethod("release").invoke(manager) }
-            result == 0
-        }.getOrDefault(false)
-    }
+    fun openMiPlayPicker(): SystemMiPlayController.Result =
+        SystemMiPlayController.open(getApplication())
+
+    fun openBluetoothSettings(): Boolean =
+        BluetoothCastController.openSettings(getApplication())
 
     fun deleteDevice(device: SpeakerDevice) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -244,10 +240,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val devices = report?.devices.orEmpty()
                 _discovered.value = devices
+                _castDevices.value = CastDiscovery.fromDiscovered(devices)
                 AppLog.i(
                     "PlayerViewModel",
                     "扫描完成 ${devices.size} 台：" + devices.joinToString("; ") {
                         "${it.name}@${it.ip}[${it.channelText}] canCast=${it.canCast} xiaomi=${it.isLikelyXiaomi}"
+                    }
+                )
+                AppLog.i(
+                    "PlayerViewModel",
+                    "统一投放设备：" + _castDevices.value.joinToString("; ") {
+                        "${it.name}[${it.protocolLabel}] canPlay=${it.canPlay}"
                     }
                 )
                 val errors = report?.errors.orEmpty()

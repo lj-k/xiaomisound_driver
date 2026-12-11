@@ -1,6 +1,25 @@
 # Changelog
 
-> 版本号：0.1.5
+> 版本号：0.1.6
+
+## 0.1.6 (2026-12-11)
+
+### 新增
+- 统一投放模块 `casting/`：`CastProtocol`（DLNA/AirPlay/MiIO/系统妙播/蓝牙/MiXPlay）、`CastDevice`、`CastDiscovery`、`CastRouter`、`SystemMiPlayController`、`BluetoothCastController`
+- 扫描结果映射为统一投放设备并写入日志（协议、可投性、原因）；设备列表区分“仅 AirPlay”“仅小米妙播”“无 DLNA”
+- 播放页设备选择新增“系统小米妙播”“蓝牙输出”；妙播入口区分成功、系统不支持、无权限（-2）与异常，并给出对应引导
+- 新增 submodule：`Zx55/MiPlay`、`loyoi/myplay`、`SUlTlUS/openMiPlay`、`ZrimYoung/FusionPlay`；分析见 `doc/refactor/research/08_多协议投放项目分析与统一投放模块设计.md`
+
+### 说明
+- 本地 MiPlay/AirPlay 发送端尚未接入：`openMiPlay` 未声明许可证；`fusionplay-miplay-sdk` 与 `FusionPlay` 是 AGPL 接收端；`Zx55/MiPlay` 是 Python 服务端；`MiXPlay` 为专有软件
+- 当前可用投放：DLNA（旧音箱）、系统小米妙播（HyperOS + MediaSession）、蓝牙（系统路由）
+- 新增 5 项统一投放单测
+
+### 构建
+- versionCode=106 / versionName=0.1.6
+- JVM 单测：待构建后填写
+- Release APK：待构建后填写
+- 签名：RSA 2048，CN=XiaomiSoundDriver，与 0.1.0~0.1.5 一致
 
 ## 0.1.5 (2026-12-10)
 

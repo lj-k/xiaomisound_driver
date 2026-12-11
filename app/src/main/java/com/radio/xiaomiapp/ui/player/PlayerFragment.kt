@@ -15,6 +15,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.casting.CastDevice
+import com.radio.xiaomiapp.casting.CastProtocol
+import com.radio.xiaomiapp.casting.CastRoute
+import com.radio.xiaomiapp.casting.CastRouter
+import com.radio.xiaomiapp.casting.SystemMiPlayController
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.util.StationDescriptionGenerator
 import com.radio.xiaomiapp.data.entity.RadioStation
@@ -30,7 +35,7 @@ import java.util.Locale
 
 /**
  * 播放器页：播放控制、设备切换、电台介绍与在线节目单
- * 版本：0.1.5
+ * 版本：0.1.6
  */
 class PlayerFragment : Fragment() {
 
@@ -278,7 +283,8 @@ class PlayerFragment : Fragment() {
         val names = mutableListOf<String>()
         names += getString(R.string.player_device_local)
         names += devices.map { it.name }
-        names += "小米妙播 / 系统输出"
+        names += "系统小米妙播"
+        names += "蓝牙输出"
         names += getString(R.string.devices_title) + " / 扫描"
 
         MaterialAlertDialogBuilder(requireContext())
@@ -286,22 +292,35 @@ class PlayerFragment : Fragment() {
             .setItems(names.toTypedArray()) { _, which ->
                 when {
                     which == 0 -> viewModel.switchDevice(null)
-                    which == devices.size + 2 -> startActivity(
+                    which == devices.size + 3 -> startActivity(
                         android.content.Intent(requireContext(), DevicesActivity::class.java)
                     )
                     which == devices.size + 1 -> openMiPlayOrHint()
+                    which == devices.size + 2 -> openBluetoothOrHint()
                     else -> {
                         val device = devices[which - 1]
-                        if (!device.canCast) {
+                        val protocol = when {
+                            device.canCast -> CastProtocol.DLNA
+                            device.capabilities?.contains("airplay", true) == true ->
+                                CastProtocol.AIRPLAY
+                            else -> CastProtocol.MIIO
+                        }
+                        val route = CastRouter.route(
+                            CastDevice(
+                                id = "saved:${device.id}",
+                                name = device.name,
+                                protocol = protocol,
+                                host = device.ipAddress,
+                                controlUrl = device.dlnaControlUrl,
+                                canPlay = device.canCast
+                            )
+                        )
+                        if (route is CastRoute.Unsupported) {
                             AppLog.w(
                                 "PlayerFragment",
-                                "设备 ${device.name}(${device.ipAddress}) 未发现 DLNA 控制地址，无法投播"
+                                "设备 ${device.name}(${device.ipAddress}) 不可投播: ${route.reason}"
                             )
-                            Toast.makeText(
-                                requireContext(),
-                                R.string.devices_no_dlna,
-                                Toast.LENGTH_LONG
-                            ).show()
+                            Toast.makeText(requireContext(), route.reason, Toast.LENGTH_LONG).show()
                             return@setItems
                         }
                         viewModel.switchDevice(device)
@@ -312,22 +331,54 @@ class PlayerFragment : Fragment() {
             .show()
     }
 
-    /** 小米妙播：优先调用系统内置 SDK，失败时说明官方入口 */
+    /** 系统小米妙播：成功打开选择器；无权限/不支持时给出对应引导 */
     private fun openMiPlayOrHint() {
-        if (viewModel.openMiPlayPicker()) {
-            Toast.makeText(requireContext(), "已打开小米妙播设备选择", Toast.LENGTH_SHORT).show()
-            return
+        when (val result = viewModel.openMiPlayPicker()) {
+            is SystemMiPlayController.Result.Success -> Toast.makeText(
+                requireContext(),
+                "已打开系统小米妙播设备选择",
+                Toast.LENGTH_SHORT
+            ).show()
+
+            is SystemMiPlayController.Result.NoPermission -> MaterialAlertDialogBuilder(requireContext())
+                .setTitle("系统小米妙播")
+                .setMessage(
+                    "系统妙播服务可用，但没有向本应用开放投送权限。\n\n" +
+                        "请先在本应用播放电台，然后下拉控制中心选择“小米妙播”，" +
+                        "或点通知栏媒体卡片的输出按钮选择音箱。\n\n" +
+                        "如需 App 内直接弹出设备列表，需要接入官方 miplay-open-sdk 并在" +
+                        "小米澎湃OS开发者平台开通妙播权限。"
+                )
+                .setPositiveButton(R.string.common_ok, null)
+                .show()
+
+            is SystemMiPlayController.Result.Unsupported -> MaterialAlertDialogBuilder(requireContext())
+                .setTitle("系统小米妙播")
+                .setMessage(
+                    "当前系统没有提供小米妙播服务。\n\n" +
+                        "可改用蓝牙：在系统蓝牙设置中配对音箱后，本应用播放会自动走蓝牙。"
+                )
+                .setPositiveButton(R.string.common_ok, null)
+                .show()
+
+            is SystemMiPlayController.Result.Error -> MaterialAlertDialogBuilder(requireContext())
+                .setTitle("系统小米妙播")
+                .setMessage("打开妙播选择器失败：${result.message}\n\n可改用控制中心妙播或蓝牙。")
+                .setPositiveButton(R.string.common_ok, null)
+                .show()
         }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("小米妙播 / 系统输出")
-            .setMessage(
-                "当前系统未提供可调用的妙播 SDK。\n\n" +
-                    "可在下拉控制中心的“小米妙播”里选择音箱；本应用已适配 MediaSession，" +
-                    "播放时也可从通知栏/锁屏媒体卡片的输出按钮选择妙播设备。\n\n" +
-                    "如需本应用内直接列出妙播设备，需要集成小米未公开分发的 miplay-open-sdk。"
-            )
-            .setPositiveButton(R.string.common_ok, null)
-            .show()
+    }
+
+    private fun openBluetoothOrHint() {
+        if (viewModel.openBluetoothSettings()) {
+            Toast.makeText(
+                requireContext(),
+                "请在系统蓝牙设置中连接音箱；连接后本机播放会自动走蓝牙",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            Toast.makeText(requireContext(), "无法打开蓝牙设置", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onDestroyView() {
