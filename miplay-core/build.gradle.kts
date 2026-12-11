@@ -1,4 +1,5 @@
 // miplay-core/build.gradle.kts
+// 版本：0.1.7
 // 直接引用 third_party/miplayforwindows 的上游源码，构建时同步到 build 目录，
 // 避免复制代码；App PCM 注入与捕获 shim 放在 src/main/java。
 plugins {

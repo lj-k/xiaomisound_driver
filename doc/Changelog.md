@@ -19,9 +19,9 @@
 
 ### 构建
 - versionCode=107 / versionName=0.1.7
-- JVM 单测：待构建后填写
-- Release APK：待构建后填写
-- 签名：RSA 2048，CN=XiaomiSoundDriver，与 0.1.0~0.1.6 一致
+- JVM 单测：73 项全部通过（0 失败/0 跳过），新增 `miplayChannelIsPlayableDirect`
+- Release APK：3,907,033 字节（约 3.73MB），SHA256 `cf59a6477cfff532d20c3c883bc31a2edd911e36a670a3c9859a45500eed98db`
+- 签名：RSA 2048，CN=XiaomiSoundDriver，与 0.1.0~0.1.6 一致（证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`）
 
 ## 0.1.6 (2026-12-11)
 
