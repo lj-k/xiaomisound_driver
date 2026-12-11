@@ -1,0 +1,8 @@
+[submodule "third_party/MiPlay"]
+	path = third_party/MiPlay
+	url = https://github.com/lieren2012/MiPlay
+	shallow = true
+[submodule "third_party/MiXPlay"]
+	path = third_party/MiXPlay
+	url = https://github.com/juneix/MiXPlay
+	shallow = true

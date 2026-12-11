@@ -20,6 +20,10 @@
 - 标签词库补齐上传数据库中的语言/风格别名；国家字段拒绝“中文/英语/新闻”等语言或风格词；过滤码率、频率、省份与台名标签
 - 旧库一次性去重整理：删除占位台、合并同名同国家重复台，删除前重定向定时任务
 
+### 研究（未发布）
+- 新增 `third_party/MiPlay`、`third_party/MiXPlay` git submodule 与 `doc/refactor/research/07_MiPlay_MiXPlay项目分析.md`。
+- 结论：MiPlay 仓库与小米妙播无关；MiXPlay 为专有服务端，只能通过 HTTP API 作为外部网关，不能嵌入 APK。
+
 ### 构建
 - versionCode=105 / versionName=0.1.5
 - JVM 单测 67 项全部通过（0 失败/0 跳过），新增语言别名、风格归并与固定排序断言
