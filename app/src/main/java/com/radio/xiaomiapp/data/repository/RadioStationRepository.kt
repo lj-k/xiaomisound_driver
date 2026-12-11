@@ -1,17 +1,20 @@
 package com.radio.xiaomiapp.data.repository
 
 import com.radio.xiaomiapp.core.log.AppLog
-import com.radio.xiaomiapp.core.util.StationDescriptionGenerator
 import com.radio.xiaomiapp.core.util.TagNormalizer
 import com.radio.xiaomiapp.data.dao.RadioStationDao
 import com.radio.xiaomiapp.data.dao.ScheduleTaskDao
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.sources.StationDraft
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 /**
  * 电台仓库
- * 版本：0.1.5
+ * 0.2.0：整表读取改为分页，避免 CursorWindow 溢出；不再自动生成含废话的电台介绍。
+ * 版本：0.2.0
  */
 class RadioStationRepository(
     private val dao: RadioStationDao,
@@ -20,6 +23,9 @@ class RadioStationRepository(
 
     companion object {
         private const val MAX_STATIONS = 5000
+
+        /** 单页 300 行：即使每行标签较长，也远低于 CursorWindow 2MB 上限 */
+        private const val PAGE_SIZE = 300
 
         /** 无意义的占位台名：在没有任何元数据时清理 */
         private val JUNK_NAMES = setOf(
@@ -33,16 +39,32 @@ class RadioStationRepository(
 
     data class ImportResult(val fetched: Int, val inserted: Int, val skipped: Int)
 
-    fun observeAll(): Flow<List<RadioStation>> = dao.observeAll()
+    fun observeAll(): Flow<List<RadioStation>> = dao.observeCount()
+        .map { loadAllPaged() }
+        .flowOn(Dispatchers.IO)
     fun observeCountries(): Flow<List<String>> = dao.observeCountries()
     fun observeLanguages(): Flow<List<String>> = dao.observeLanguages()
     fun observeGenres(): Flow<List<String>> = dao.observeGenres()
     fun observeProviders(): Flow<List<String>> = dao.observeProviders()
 
     suspend fun getById(id: Long): RadioStation? = dao.getById(id)
-    suspend fun getAll(): List<RadioStation> = dao.getAll()
+    suspend fun getAll(): List<RadioStation> = loadAllPaged()
     suspend fun findByUrl(url: String): RadioStation? = dao.getByUrl(url)
     suspend fun count(): Int = dao.count()
+
+    /** 分页读取整表，规避单次 CursorWindow 容量上限 */
+    private suspend fun loadAllPaged(): List<RadioStation> {
+        val result = ArrayList<RadioStation>()
+        var offset = 0
+        while (true) {
+            val page = dao.loadPage(PAGE_SIZE, offset)
+            if (page.isEmpty()) break
+            result += page
+            if (page.size < PAGE_SIZE) break
+            offset += PAGE_SIZE
+        }
+        return result
+    }
 
     suspend fun addManual(station: RadioStation): Long {
         val existing = dao.getByUrl(station.streamUrl)
@@ -55,7 +77,7 @@ class RadioStationRepository(
         val unique = drafts
             .filter { it.streamUrl.startsWith("http") && it.name.isNotBlank() }
             .distinctBy { it.streamUrl }
-        val existingByUrl = runCatching { dao.getAll().associateBy { it.streamUrl } }
+        val existingByUrl = runCatching { loadAllPaged().associateBy { it.streamUrl } }
             .getOrElse { emptyMap() }
 
         val inserts = ArrayList<RadioStation>(unique.size)
@@ -83,30 +105,25 @@ class RadioStationRepository(
                 createdAt = now,
                 updatedAt = now
             )
-            // 没有介绍时按元数据生成一段，保证列表/播放页都有说明
-            val withDescription = if (entity.description.isNullOrBlank()) {
-                entity.copy(description = StationDescriptionGenerator.generate(entity))
-            } else {
-                entity
-            }
-            val old = existingByUrl[withDescription.streamUrl]
+            // 不再按标签拼接通用介绍：没有真实背景信息时保持为空
+            val old = existingByUrl[entity.streamUrl]
             if (old == null) {
-                inserts += withDescription
+                inserts += entity
             } else {
                 // 已存在：更新元数据，保留收藏/播放次数/最近播放/连接状态
                 updates += old.copy(
-                    name = withDescription.name,
-                    description = withDescription.description ?: old.description,
-                    website = withDescription.website ?: old.website,
-                    programUrl = withDescription.programUrl ?: old.programUrl,
-                    iconUrl = withDescription.iconUrl ?: old.iconUrl,
-                    category = withDescription.category ?: old.category,
-                    language = withDescription.language ?: old.language,
-                    country = withDescription.country ?: old.country,
-                    tags = withDescription.tags ?: old.tags,
-                    streamFormat = withDescription.streamFormat ?: old.streamFormat,
-                    bitrate = if (withDescription.bitrate > 0) withDescription.bitrate else old.bitrate,
-                    codec = withDescription.codec ?: old.codec,
+                    name = entity.name,
+                    description = entity.description ?: old.description,
+                    website = entity.website ?: old.website,
+                    programUrl = entity.programUrl ?: old.programUrl,
+                    iconUrl = entity.iconUrl ?: old.iconUrl,
+                    category = entity.category ?: old.category,
+                    language = entity.language ?: old.language,
+                    country = entity.country ?: old.country,
+                    tags = entity.tags ?: old.tags,
+                    streamFormat = entity.streamFormat ?: old.streamFormat,
+                    bitrate = if (entity.bitrate > 0) entity.bitrate else old.bitrate,
+                    codec = entity.codec ?: old.codec,
                     updatedAt = now
                 )
             }
@@ -135,7 +152,7 @@ class RadioStationRepository(
      */
     suspend fun importSeed(seed: List<RadioStation>): Int {
         if (seed.isEmpty()) return 0
-        val existing = runCatching { dao.getAll().associateBy { it.streamUrl } }
+        val existing = runCatching { loadAllPaged().associateBy { it.streamUrl } }
             .getOrElse { emptyMap() }
         val inserts = ArrayList<RadioStation>(seed.size)
         val updates = ArrayList<RadioStation>()
@@ -174,7 +191,7 @@ class RadioStationRepository(
      * @return Pair(删除重复数, 删除占位台数)
      */
     suspend fun maintainLibrary(): Pair<Int, Int> {
-        val all = runCatching { dao.getAll() }.getOrElse { return 0 to 0 }
+        val all = runCatching { loadAllPaged() }.getOrElse { return 0 to 0 }
         if (all.isEmpty()) return 0 to 0
         val referenced = runCatching { scheduleDao?.referencedSourceIds().orEmpty().toSet() }
             .getOrDefault(emptySet())
@@ -236,6 +253,12 @@ class RadioStationRepository(
     suspend fun markPlayed(id: Long) {
         runCatching { dao.markPlayed(id) }
     }
+
+    /** 清除历史版本自动生成的介绍，返回清理条数 */
+    suspend fun clearGeneratedDescriptions(): Int =
+        runCatching { dao.clearGeneratedDescriptions() }
+            .onFailure { AppLog.e("StationRepository", "清理自动生成介绍失败", it) }
+            .getOrDefault(0)
 
     suspend fun update(station: RadioStation) {
         dao.update(station.copy(updatedAt = System.currentTimeMillis()))

@@ -7,7 +7,8 @@ import org.junit.Test
 /**
  * 标签归一化单元测试（基于实际拉取的 Radio Browser 写法）
  * 0.1.8：新增外文风格归并、非中英文过滤与风格备注用例。
- * 版本：0.1.8
+ * 0.2.0：未知风格不再返回“该风格的电台节目”兜底备注。
+ * 版本：0.2.0
  */
 class TagNormalizerTest {
 
@@ -125,6 +126,8 @@ class TagNormalizerTest {
         assertEquals("面向青年听众的流行内容", TagNormalizer.genreNote("Youth"))
         assertTrue(TagNormalizer.genreNote("гачи") == null)
         assertTrue(TagNormalizer.genreNote(null) == null)
+        // 无备注的风格保持空着，不再返回通用废话
+        assertTrue(TagNormalizer.genreNote("mambo") == null)
         assertEquals("青年", DisplayLabels.genre("youth"))
     }
 }

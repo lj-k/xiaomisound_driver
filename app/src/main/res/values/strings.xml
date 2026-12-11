@@ -131,7 +131,7 @@
     <string name="devices_default">默认</string>
     <string name="devices_online">在线</string>
     <string name="devices_offline">离线</string>
-    <string name="devices_no_dlna">未发现 DLNA 控制地址，无法在音箱播放</string>
+    <string name="devices_no_dlna">该设备缺少可用的投放方式（DLNA 或小米妙播），无法在音箱播放</string>
     <string name="devices_saved">已保存：%1$s</string>
 
     <!-- 定时 -->

@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
 
 /**
  * 应用入口与服务定位器
- * 版本：0.1.5
+ * 0.2.0：启动后清理旧版本自动生成的电台介绍。
+ * 版本：0.2.0
  */
 class RadioApplication : Application() {
 
@@ -60,6 +61,11 @@ class RadioApplication : Application() {
             runCatching {
                 SeedDataImporter.ensureImported(this@RadioApplication, stationRepository)
                 val prefs = getSharedPreferences("library_maintenance", MODE_PRIVATE)
+                if (!prefs.getBoolean("description_cleanup_v1_done", false)) {
+                    val cleared = stationRepository.clearGeneratedDescriptions()
+                    prefs.edit().putBoolean("description_cleanup_v1_done", true).apply()
+                    AppLog.i("App", "已清理自动生成的电台介绍 $cleared 条")
+                }
                 if (!prefs.getBoolean("v1_done", false)) {
                     stationRepository.maintainLibrary()
                     prefs.edit().putBoolean("v1_done", true).apply()

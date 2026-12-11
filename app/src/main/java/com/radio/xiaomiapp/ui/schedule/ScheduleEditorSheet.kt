@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务新增/编辑
- * 版本：0.1.5
+ * 0.2.0：输出设备允许 DLNA 与小米妙播直连，不再把无线音箱误判为“无 DLNA 地址”。
+ * 版本：0.2.0
  */
 class ScheduleEditorSheet : DialogFragment() {
 
@@ -158,7 +159,9 @@ class ScheduleEditorSheet : DialogFragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.defaultDevice.collect { device ->
-                    if (taskId == 0L && !userChoseDevice && speakerId == null && device != null && device.canCast) {
+                    if (taskId == 0L && !userChoseDevice && speakerId == null &&
+                        device != null && (device.canCast || device.supportsMiPlay)
+                    ) {
                         speakerId = device.id
                         speakerName = device.name
                         updateDeviceLabel()
@@ -373,7 +376,7 @@ class ScheduleEditorSheet : DialogFragment() {
                     speakerName = getString(R.string.schedule_local)
                 } else {
                     val device = devices[which - 1]
-                    if (!device.canCast) {
+                    if (!device.canCast && !device.supportsMiPlay) {
                         Toast.makeText(requireContext(), R.string.devices_no_dlna, Toast.LENGTH_LONG).show()
                         return@setItems
                     }

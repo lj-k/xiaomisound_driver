@@ -11,17 +11,19 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 电台 DAO
- * 版本：0.1.5
+ * 0.2.0：整表查询改为分页加载，避免数千条长文本一次性读入触发 CursorWindow 越界崩溃。
+ * 版本：0.2.0
  */
 @Dao
 interface RadioStationDao {
 
-    /** 固定按名称排序，不随收藏/最近播放动态重排 */
-    @Query("SELECT * FROM radio_sources ORDER BY name COLLATE NOCASE ASC")
-    fun observeAll(): Flow<List<RadioStation>>
+    /** 轻量失效信号：任何写库都会重新发射，不携带大字段 */
+    @Query("SELECT COUNT(*) FROM radio_sources")
+    fun observeCount(): Flow<Int>
 
-    @Query("SELECT * FROM radio_sources")
-    suspend fun getAll(): List<RadioStation>
+    /** 固定按名称排序，不随收藏/最近播放动态重排 */
+    @Query("SELECT * FROM radio_sources ORDER BY name COLLATE NOCASE ASC LIMIT :limit OFFSET :offset")
+    suspend fun loadPage(limit: Int, offset: Int): List<RadioStation>
 
     @Query("SELECT * FROM radio_sources WHERE id = :id")
     suspend fun getById(id: Long): RadioStation?
@@ -63,6 +65,13 @@ interface RadioStationDao {
 
     @Query("UPDATE radio_sources SET lastPlayedAt = :now, playCount = playCount + 1 WHERE id = :id")
     suspend fun markPlayed(id: Long, now: Long = System.currentTimeMillis())
+
+    /** 清理旧版本按标签拼接生成的介绍（含固定结尾废话），保留真实介绍 */
+    @Query(
+        "UPDATE radio_sources SET description = NULL " +
+            "WHERE description LIKE '%可在本应用中直接收听；实际节目以电台播出为准。%'"
+    )
+    suspend fun clearGeneratedDescriptions(): Int
 
     @Query(
         "DELETE FROM radio_sources WHERE id IN (" +

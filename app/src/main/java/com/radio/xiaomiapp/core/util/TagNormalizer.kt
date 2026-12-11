@@ -4,7 +4,8 @@ package com.radio.xiaomiapp.core.util
  * 标签归一化：把不同来源的国家/语言/风格写法归并到统一主词。
  * 词库依据实际拉取的 Radio Browser 目录（237 个国家写法、620 种语言写法、热门标签）。
  * 0.1.8：补齐俄语/阿拉伯语/德法西葡等外文风格别名，风格只保留中英文；新增风格备注词库。
- * 版本：0.1.8
+ * 0.2.0：删除“该风格的电台节目”兜底备注，未知风格保持无备注。
+ * 版本：0.2.0
  */
 object TagNormalizer {
 
@@ -807,13 +808,10 @@ object TagNormalizer {
         "indie pop" to "独立流行"
     )
 
-    /** 风格备注（近义词库内置，随风格列表一起加载） */
+    /** 风格备注（近义词库内置，随风格列表一起加载）；无备注时返回 null，不写兜底废话 */
     fun genreNote(token: String?): String? {
         if (token.isNullOrBlank()) return null
-        val key = token.trim().lowercase()
-        GENRE_NOTES[key]?.let { return it }
-        // 未知主词也给出一句通用介绍，保证每个风格项都有小字备注
-        return if (isDisplayableGenre(key)) "该风格的电台节目" else null
+        return GENRE_NOTES[token.trim().lowercase()]
     }
 
     fun splitTokens(raw: String?): List<String> {

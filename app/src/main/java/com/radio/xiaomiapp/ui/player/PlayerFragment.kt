@@ -21,7 +21,6 @@ import com.radio.xiaomiapp.casting.CastRoute
 import com.radio.xiaomiapp.casting.CastRouter
 import com.radio.xiaomiapp.casting.SystemMiPlayController
 import com.radio.xiaomiapp.core.log.AppLog
-import com.radio.xiaomiapp.core.util.StationDescriptionGenerator
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
@@ -35,7 +34,8 @@ import java.util.Locale
 
 /**
  * 播放器页：播放控制、设备切换、电台介绍与在线节目单
- * 版本：0.1.7
+ * 0.2.0：介绍只展示真实背景，不再用标签拼接的通用文案兜底。
+ * 版本：0.2.0
  */
 class PlayerFragment : Fragment() {
 
@@ -220,7 +220,6 @@ class PlayerFragment : Fragment() {
             return
         }
         val description = station.description?.takeIf { it.isNotBlank() }
-            ?: StationDescriptionGenerator.generate(station)
         binding.tvStationDesc.text = description ?: "暂无介绍"
         currentProgramUrl = listOfNotNull(station.programUrl, station.website)
             .firstOrNull { it.startsWith("http", true) }
