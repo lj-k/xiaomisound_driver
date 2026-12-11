@@ -21,6 +21,7 @@
 - CastFabric 为 MIT 服务端网关，提供 `/api/v1/playback/url` 等接口，可作为新音箱的外部投放网关。
 - 官方妙播 SDK 需开发者平台权限；未授权时 `openRoutePicker()` 返回 -2。
 - 详见 `doc/refactor/research/09_补充多协议项目分析与官方妙播API.md`。
+- 作者授权确认后可 App 内直投：MiPlayForWindows Android 核心可移植，替换系统音频捕获为 ExoPlayer PCM；官方 SDK 与开源发送端对比见 `doc/refactor/research/10_官方妙播SDK与开源发送端对比及集成方案.md`。
 
 ### 构建
 - versionCode=106 / versionName=0.1.6
