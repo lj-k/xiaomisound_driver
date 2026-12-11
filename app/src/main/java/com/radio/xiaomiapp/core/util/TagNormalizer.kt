@@ -3,7 +3,8 @@ package com.radio.xiaomiapp.core.util
 /**
  * 标签归一化：把不同来源的国家/语言/风格写法归并到统一主词。
  * 词库依据实际拉取的 Radio Browser 目录（237 个国家写法、620 种语言写法、热门标签）。
- * 版本：0.1.5
+ * 0.1.8：补齐俄语/阿拉伯语/德法西葡等外文风格别名，风格只保留中英文；新增风格备注词库。
+ * 版本：0.1.8
  */
 object TagNormalizer {
 
@@ -32,6 +33,13 @@ object TagNormalizer {
         "various", "other", "unknown", "misc", "music radio",
         "chinese", "china", "internet radio",
         "far-east", "acir", "abc", "ac", "2 stations",
+        // 外文语言名/地名/台名误入风格（0.1.8 依实际目录补齐）
+        "español", "português", "türkçe", "english", "deutsch", "français",
+        "méxico", "bogotá", "suramérica", "nuevo león", "estado de méxico",
+        "paraná", "ciudad juárez", "fundación acir", "grupo clarín",
+        "grupo fórmula", "radio fórmula", "radio fórmula primera cadena",
+        "telefórmula", "revolución", "el fonógrafo", "grupo unidifusión",
+        "aquí nomás", "auto y más", "80´90 po dnes", "iran international",
         // 省份/城市不是风格
         "北京", "上海", "天津", "重庆", "河北", "山西", "辽宁", "吉林", "黑龙江",
         "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南",
@@ -610,7 +618,81 @@ object TagNormalizer {
         "80年代" to "80s",
         "90s" to "90s", "90's" to "90s", "1990s" to "90s", "90年代" to "90s",
         "00s" to "00s", "00's" to "00s", "2000s" to "00s", "00年代" to "00s",
-        "bollywood" to "bollywood", "宝莱坞" to "bollywood"
+        "bollywood" to "bollywood", "宝莱坞" to "bollywood",
+        // 俄语/乌克兰语等西里尔写法（依实际目录抽样）
+        "поп" to "pop", "поп-музыка" to "pop", "популярное" to "pop",
+        "популярная музыка" to "pop", "русская популярная музыка" to "pop",
+        "современная музыка" to "pop",
+        "рок" to "rock", "рок-музыка" to "rock",
+        "ретро" to "oldies", "диско" to "disco", "металл" to "metal",
+        "классическая музыка" to "classical", "электронная музыка" to "electronic",
+        "новости" to "news", "разговорное" to "talk", "разное" to "full service",
+        "танцевальная музыка" to "dance",
+        "лёгкая музыка" to "chillout", "лëгкая музыка" to "chillout",
+        "все жанры даугавпилсской" to "full service",
+        "все жанры даугавпилсской музыки" to "full service",
+        "90-е" to "90s", "80-е" to "80s", "70-е" to "70s", "60-е" to "60s",
+        // 阿拉伯语/波斯语写法
+        "اسلامي" to "religious", "إسلامي" to "religious",
+        "القرآن" to "religious", "القرآن الكريم" to "religious", "قرآن" to "religious",
+        "قران" to "religious",
+        "اخبار" to "news", "أخبار" to "news", "خبر" to "news",
+        "موسيقى" to "music", "موسيقية" to "music", "منوع" to "full service",
+        "رياضة" to "sports",
+        // 德语
+        "volksmusik" to "folk", "volksmusik schlager" to "folk",
+        "volksmusik und schlager" to "folk", "schlager" to "pop",
+        "nachrichten" to "news", "musik" to "music",
+        "unterhaltung" to "entertainment", "kultur" to "culture", "klassik" to "classical",
+        // 法语
+        "musique" to "music", "chanson" to "pop", "chansons françaises" to "pop",
+        "actualités" to "news", "informations" to "news", "variété" to "entertainment",
+        "généraliste" to "full service", "génaraliste" to "full service",
+        "gã©nã©raliste" to "full service",
+        "noël" to "holiday", "musique de noël" to "holiday", "chansons de noël" to "holiday",
+        // 西班牙语/葡萄牙语
+        "música" to "music", "musica pop" to "pop", "música pop" to "pop",
+        "pop en español" to "pop", "música en español" to "music",
+        "música en inglés" to "music",
+        "noticias" to "news", "noticias en español" to "news",
+        "información" to "full service", "música y noticias" to "full service",
+        "noticias y música" to "full service", "información local y entretenimiento" to "full service",
+        "música variada" to "full service",
+        "tráfico y clima" to "traffic",
+        "clásicos" to "oldies", "clasicos" to "oldies", "clásicos en español" to "oldies",
+        "clásicos en inglés" to "oldies", "música del recuerdo" to "oldies",
+        "baladas" to "adult contemporary", "balada en español" to "adult contemporary",
+        "balada romántica" to "adult contemporary", "baladas en español" to "adult contemporary",
+        "romántica" to "adult contemporary", "románticas" to "adult contemporary",
+        "música romántica" to "adult contemporary", "sólo música romántica" to "adult contemporary",
+        "amor sólo música romántica" to "adult contemporary",
+        "café romántico radio" to "adult contemporary",
+        "música urbana" to "hiphop", "reggaetón" to "reggaeton",
+        "música tropical" to "latin", "cumbia" to "latin",
+        "tango" to "latin",
+        "banda norteña" to "folk", "norteña" to "folk", "norteño" to "folk",
+        "música regional" to "folk", "música regional mexicana" to "folk",
+        "música mexicana" to "folk", "música tradicional mexicana" to "folk",
+        "música popular mexicana" to "folk",
+        "música instrumental" to "ambient", "música electrónica" to "electronic",
+        "espectáculos" to "entertainment", "deportes" to "sports",
+        "cultura" to "culture", "religión" to "religious", "infantil" to "children",
+        "forró" to "latin", "forrã³ popular" to "latin", "sertanejo" to "country",
+        "pagode" to "latin", "samba" to "latin", "bossa nova" to "jazz", "mpb" to "pop",
+        "cristã" to "religious", "notícias" to "news", "romântica" to "adult contemporary",
+        // 意大利语/荷兰语/波兰语/土耳其语
+        "notizie" to "news", "classica" to "classical",
+        "muziek" to "music", "nieuws" to "news",
+        "muzyka" to "music", "wiadomości" to "news",
+        "türkü" to "folk",
+        // 日语/韩语/泰语/越南语/印地语等常见写法
+        "ニュース" to "news", "音楽" to "music", "j-pop" to "pop", "jpop" to "pop",
+        "뉴스" to "news", "음악" to "music",
+        "ข่าว" to "news", "เพลง" to "music",
+        "tin tức" to "news", "nhạc" to "music",
+        "समाचार" to "news", "संगीत" to "music",
+        "worship" to "religious", "praise" to "religious", "hymns" to "religious",
+        "youth" to "youth"
     )
 
     private val GENRE_KEYWORDS: List<Pair<String, String>> = listOf(
@@ -632,6 +714,107 @@ object TagNormalizer {
         "blues" to "blues", "soul" to "soul", "funk" to "funk",
         "indie" to "indie", "alternative" to "alternative", "ambient" to "ambient"
     )
+
+    /** 风格主词 → 一句话备注；风格下拉加载时自动带出，UI 不硬编码 */
+    private val GENRE_NOTES: Map<String, String> = mapOf(
+        "news" to "新闻资讯与实时播报",
+        "talk" to "访谈、热线与聊天节目",
+        "traffic" to "路况播报与出行服务",
+        "full service" to "新闻、专题与音乐综合编排",
+        "lifestyle" to "健康、美食与生活方式",
+        "economics" to "财经资讯与市场解读",
+        "agriculture" to "农事资讯与乡村服务",
+        "literature" to "文学赏析与作品朗读",
+        "storytelling" to "故事、评书与有声叙事",
+        "anime" to "动画歌曲与二次元内容",
+        "children" to "面向儿童的节目与音乐",
+        "youth" to "面向青年听众的流行内容",
+        "tv" to "电视伴音与影视内容",
+        "crosstalk" to "相声、小品与曲艺",
+        "adult contemporary" to "抒情流行与轻音乐",
+        "audiobook" to "书籍朗读与有声读物",
+        "music" to "不限类型的综合音乐",
+        "pop" to "流行金曲与热门榜单",
+        "rock" to "摇滚乐与吉他乐队",
+        "dance" to "电子舞曲与俱乐部音乐",
+        "electronic" to "电子合成与 DJ 混音",
+        "jazz" to "爵士乐与即兴演奏",
+        "classical" to "古典音乐与歌剧",
+        "oldies" to "老歌与经典金曲",
+        "ambient" to "氛围、冥想与纯音乐",
+        "chillout" to "轻缓放松与背景音乐",
+        "country" to "乡村与民谣风格",
+        "folk" to "民谣与民族传统音乐",
+        "hiphop" to "嘻哈、说唱与都市音乐",
+        "rnb" to "节奏布鲁斯与慢板情歌",
+        "soul" to "灵魂乐与福音唱腔",
+        "funk" to "放克与律动音乐",
+        "metal" to "重金属与硬摇滚",
+        "punk" to "朋克与车库摇滚",
+        "alternative" to "另类与独立摇滚",
+        "indie" to "独立厂牌与小众音乐",
+        "reggae" to "雷鬼与加勒比节奏",
+        "reggaeton" to "拉丁雷击顿舞曲",
+        "latin" to "拉丁音乐与热带舞曲",
+        "sports" to "赛事直播与体育资讯",
+        "comedy" to "喜剧、段子与搞笑节目",
+        "culture" to "文化专题与艺术人文",
+        "religious" to "宗教诵读、讲道与圣歌",
+        "holiday" to "节日与圣诞音乐",
+        "politics" to "政治与时事评论",
+        "entertainment" to "综艺、八卦与娱乐资讯",
+        "public" to "公共广播与公益节目",
+        "world" to "世界各国民族音乐",
+        "soundtrack" to "影视与游戏原声",
+        "disco" to "迪斯科与复古舞曲",
+        "blues" to "蓝调与布鲁斯",
+        "60s" to "60 年代金曲",
+        "70s" to "70 年代金曲",
+        "80s" to "80 年代金曲",
+        "90s" to "90 年代金曲",
+        "00s" to "2000 年代金曲",
+        "bollywood" to "印度宝莱坞歌舞",
+        "community radio" to "社区广播与本地节目",
+        "golden music" to "经典金曲与老歌",
+        "health" to "健康养生与医疗话题",
+        "acoustic" to "原声吉他与不插电",
+        "ska" to "斯卡与加勒比节奏",
+        "bluegrass" to "蓝草与乡村器乐",
+        "gothic" to "哥特与暗潮音乐",
+        "gospel" to "福音与圣歌",
+        "kpop" to "韩国流行音乐",
+        "jpop" to "日本流行音乐",
+        "easy listening" to "轻音乐与背景音乐",
+        "tropical" to "热带舞曲与拉丁节奏",
+        "romantic" to "情歌与浪漫金曲",
+        "instrumental" to "纯音乐与器乐",
+        "spoken" to "语言类与访谈节目",
+        "education" to "教育与讲座节目",
+        "science" to "科学与探索节目",
+        "technology" to "科技与数码话题",
+        "business" to "商业与职场资讯",
+        "finance" to "金融与投资资讯",
+        "weather" to "天气与出行信息",
+        "meditation" to "冥想与助眠音乐",
+        "sleep" to "助眠与白噪声",
+        "workout" to "运动与健身节奏",
+        "karaoke" to "伴奏与卡拉 OK",
+        "old time radio" to "老广播剧与怀旧节目",
+        "paranormal" to "灵异与悬疑故事",
+        "emergency" to "应急与公共预警广播",
+        "student" to "校园广播与学生节目",
+        "variety" to "综艺与综合娱乐",
+        "indie pop" to "独立流行"
+    )
+
+    /** 风格备注（近义词库内置，随风格列表一起加载） */
+    fun genreNote(token: String?): String? {
+        if (token.isNullOrBlank()) return null
+        val key = token.trim().lowercase()
+        GENRE_NOTES[key]?.let { return it }
+        // 未知主词也给出一句通用介绍，保证每个风格项都有小字备注
+        return if (isDisplayableGenre(key)) "该风格的电台节目" else null
+    }
 
     fun splitTokens(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -722,7 +905,16 @@ object TagNormalizer {
         GENRE_KEYWORDS.firstOrNull { (key, _) ->
             words.contains(key) || (key.contains(' ') && token.contains(key))
         }?.let { return it.second }
+        // 风格列表只保留中文/英文：俄语、阿拉伯语等无法归并的写法直接丢弃
+        if (!isDisplayableGenre(token)) return null
         return if (allowUnknown) token.take(24) else null
+    }
+
+    /** 是否只由中文、英文（含数字与常用半角/全角符号）组成 */
+    fun isDisplayableGenre(token: String): Boolean = token.all { ch ->
+        val code = ch.code
+        code in 0x20..0x7E || code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF ||
+            code in 0x3000..0x303F || code in 0xFF00..0xFFEF || code == 0x00B7
     }
 
     private fun clean(raw: String): String =

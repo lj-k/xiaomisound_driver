@@ -16,6 +16,8 @@
 /signing.properties
 /app/release-key.jks
 /app/release-key.properties
+/.android-sdk/
+/.uploads/
 
 # Gradle wrapper jar
 

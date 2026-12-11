@@ -29,16 +29,19 @@ import com.radio.xiaomiapp.R
 import com.radio.xiaomiapp.core.util.DisplayLabels
 import com.radio.xiaomiapp.core.util.StationFacets
 import com.radio.xiaomiapp.core.util.StationFilter
+import com.radio.xiaomiapp.core.util.TagNormalizer
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.FragmentSourcesBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.SourcesViewModel
+import com.radio.xiaomiapp.ui.widgets.NoteChoiceAdapter
 import kotlinx.coroutines.launch
 
 /**
  * 音频源列表页
- * 版本：0.1.4
+ * 0.1.8：风格下拉项带半高小字备注，备注来自近义词库。
+ * 版本：0.1.8
  */
 class SourcesFragment : Fragment() {
 
@@ -64,7 +67,8 @@ class SourcesFragment : Fragment() {
     private data class FilterChoice(
         val value: String?,
         val label: String,
-        val count: Int
+        val count: Int,
+        val note: String? = null
     ) {
         override fun toString(): String = label
     }
@@ -261,7 +265,8 @@ class SourcesFragment : Fragment() {
                 filterSnapshot.genre,
                 getString(R.string.filter_all_genre),
                 stats.allCounts[StationFacets.Dimension.GENRE] ?: 0,
-                { DisplayLabels.genre(it) }
+                { DisplayLabels.genre(it) },
+                { TagNormalizer.genreNote(it) }
             )
         )
         bindFilter(
@@ -293,7 +298,8 @@ class SourcesFragment : Fragment() {
         selected: String?,
         allLabel: String,
         allCount: Int,
-        labelOf: (String) -> String
+        labelOf: (String) -> String,
+        noteOf: (String) -> String? = { null }
     ): List<FilterChoice> {
         val list = mutableListOf<FilterChoice>()
         list += FilterChoice(null, "$allLabel ($allCount)", allCount)
@@ -303,7 +309,8 @@ class SourcesFragment : Fragment() {
                 list += FilterChoice(
                     option.value,
                     "${labelOf(option.value)} (${option.count})",
-                    option.count
+                    option.count,
+                    noteOf(option.value)
                 )
             }
         return list
@@ -315,7 +322,7 @@ class SourcesFragment : Fragment() {
         choices: List<FilterChoice>
     ) {
         view.setAdapter(
-            ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, choices)
+            NoteChoiceAdapter(requireContext(), choices, { it.label }, { it.note })
         )
         view.dropDownWidth = (280 * resources.displayMetrics.density).toInt()
         view.setOnClickListener { view.showDropDown() }

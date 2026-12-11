@@ -3,7 +3,8 @@ package com.radio.xiaomiapp.core.util
 /**
  * 展示名称映射（筛选下拉与列表共用）
  * 0.1.3：补齐国家/语言/风格的归一化主词展示。
- * 版本：0.1.5
+ * 0.1.8：新增青年风格；风格兜底只展示中英文。
+ * 版本：0.1.8
  */
 object DisplayLabels {
 
@@ -175,6 +176,7 @@ object DisplayLabels {
         "storytelling" -> "故事"
         "anime" -> "动漫"
         "children" -> "少儿"
+        "youth" -> "青年"
         "tv" -> "电视"
         "crosstalk" -> "相声"
         "adult contemporary" -> "成人当代"
@@ -219,7 +221,8 @@ object DisplayLabels {
         "90s" -> "90年代"
         "00s" -> "00年代"
         "bollywood" -> "宝莱坞"
-        else -> token
+        // 兜底：仅允许中文/英文展示，残留外文脚本归入“其他”
+        else -> if (TagNormalizer.isDisplayableGenre(token)) token else "其他"
     }
 
     fun stationLanguage(raw: String?): String {

@@ -6,7 +6,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.TextView
@@ -26,6 +25,7 @@ import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.SheetStationPickerBinding
 import com.radio.xiaomiapp.ui.ScheduleViewModel
 import com.radio.xiaomiapp.ui.sources.StationAdapter
+import com.radio.xiaomiapp.ui.widgets.NoteChoiceAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * 定时任务选台：搜索 + 地区/语言/风格/收藏筛选
- * 版本：0.1.3
+ * 0.1.8：风格下拉带就近义词库的小字备注。
+ * 版本：0.1.8
  */
 class StationPickerDialog : DialogFragment() {
 
@@ -52,10 +53,16 @@ class StationPickerDialog : DialogFragment() {
     private var filter = StationFilter()
     private var renderJob: Job? = null
 
+    private data class PickerChoice(
+        val value: String?,
+        val label: String,
+        val note: String? = null
+    )
+
     private data class DropdownValues(
-        val countries: List<Pair<String, String>>,
-        val languages: List<Pair<String, String>>,
-        val genres: List<Pair<String, String>>
+        val countries: List<PickerChoice>,
+        val languages: List<PickerChoice>,
+        val genres: List<PickerChoice>
     )
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -115,11 +122,12 @@ class StationPickerDialog : DialogFragment() {
 
     private fun buildDropdownValues(stations: List<RadioStation>): DropdownValues = DropdownValues(
         countries = stations.mapNotNull { TagNormalizer.country(it.country) }
-            .distinct().sorted().map { it to it },
+            .distinct().sorted().map { PickerChoice(it, it) },
         languages = stations.flatMap { TagNormalizer.languageTokens(it.language) }
-            .distinct().sorted().map { it to DisplayLabels.language(it) },
+            .distinct().sorted().map { PickerChoice(it, DisplayLabels.language(it)) },
         genres = stations.flatMap { TagNormalizer.genreTokens(it.category, it.tags) }
-            .distinct().sorted().map { it to DisplayLabels.genre(it) }
+            .distinct().sorted()
+            .map { PickerChoice(it, DisplayLabels.genre(it), TagNormalizer.genreNote(it)) }
     )
 
     private fun setupDropdowns(values: DropdownValues) {
@@ -136,22 +144,18 @@ class StationPickerDialog : DialogFragment() {
 
     private fun bindDropdown(
         view: AutoCompleteTextView,
-        values: List<Pair<String, String>>,
+        values: List<PickerChoice>,
         onSelect: (String?) -> Unit
     ) {
-        val items = listOf(null to "全部") + values
+        val items = listOf(PickerChoice(null, "全部")) + values
         view.setAdapter(
-            ArrayAdapter(
-                requireContext(),
-                android.R.layout.simple_dropdown_item_1line,
-                items.map { it.second }
-            )
+            NoteChoiceAdapter(requireContext(), items, { it.label }, { it.note })
         )
         view.dropDownWidth = (280 * resources.displayMetrics.density).toInt()
         view.setOnClickListener { view.showDropDown() }
         view.setOnItemClickListener { _, _, position, _ ->
-            val value = items.getOrNull(position)?.first
-            view.setText(items.getOrNull(position)?.second.orEmpty(), false)
+            val value = items.getOrNull(position)?.value
+            view.setText(items.getOrNull(position)?.label.orEmpty(), false)
             onSelect(value)
         }
     }

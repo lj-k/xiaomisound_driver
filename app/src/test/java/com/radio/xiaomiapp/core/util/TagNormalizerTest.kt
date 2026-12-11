@@ -6,7 +6,8 @@ import org.junit.Test
 
 /**
  * 标签归一化单元测试（基于实际拉取的 Radio Browser 写法）
- * 版本：0.1.3
+ * 0.1.8：新增外文风格归并、非中英文过滤与风格备注用例。
+ * 版本：0.1.8
  */
 class TagNormalizerTest {
 
@@ -92,5 +93,38 @@ class TagNormalizerTest {
         assertTrue(TagNormalizer.genreTokens("128 kbit", null).isEmpty())
         assertTrue(TagNormalizer.genreTokens("5g智慧电台", null).isEmpty())
         assertTrue(TagNormalizer.genreTokens(null, "2 stations, 山东").isEmpty())
+    }
+
+    @Test
+    fun genre_mergesForeignWritingsToCanonicalTokens() {
+        assertEquals(listOf("pop"), TagNormalizer.genreTokens("поп", null))
+        assertEquals(listOf("pop"), TagNormalizer.genreTokens("поп-музыка", null))
+        assertEquals(listOf("oldies"), TagNormalizer.genreTokens("ретро", null))
+        assertEquals(listOf("dance"), TagNormalizer.genreTokens("танцевальная музыка", null))
+        assertEquals(listOf("full service"), TagNormalizer.genreTokens("все жанры даугавпилсской", null))
+        assertEquals(listOf("religious"), TagNormalizer.genreTokens("اسلامي", null))
+        assertEquals(listOf("religious"), TagNormalizer.genreTokens("القرآن", null))
+        assertEquals(listOf("folk"), TagNormalizer.genreTokens("volksmusik schlager", null))
+        assertEquals(listOf("religious"), TagNormalizer.genreTokens("worship", null))
+        assertEquals(listOf("youth"), TagNormalizer.genreTokens("youth", null))
+    }
+
+    @Test
+    fun genre_dropsForeignWritingWithoutAlias() {
+        // 非中英文且无对应主词的写法不再进入风格列表
+        assertTrue(TagNormalizer.genreTokens("гачи", null).isEmpty())
+        assertEquals(listOf("pop"), TagNormalizer.genreTokens("поп, гачи", null))
+        assertEquals("其他", DisplayLabels.genre("гачи"))
+    }
+
+    @Test
+    fun genreNote_comesFromSynonymLibrary() {
+        assertEquals("新闻资讯与实时播报", TagNormalizer.genreNote("news"))
+        assertEquals("流行金曲与热门榜单", TagNormalizer.genreNote("pop"))
+        assertEquals("面向青年听众的流行内容", TagNormalizer.genreNote("youth"))
+        assertEquals("面向青年听众的流行内容", TagNormalizer.genreNote("Youth"))
+        assertTrue(TagNormalizer.genreNote("гачи") == null)
+        assertTrue(TagNormalizer.genreNote(null) == null)
+        assertEquals("青年", DisplayLabels.genre("youth"))
     }
 }
