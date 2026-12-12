@@ -16,6 +16,7 @@
 /signing.properties
 /app/release-key.jks
 /app/release-key.properties
+/.keys/
 /.android-sdk/
 /.uploads/
 
