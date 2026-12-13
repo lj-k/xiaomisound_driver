@@ -151,6 +151,7 @@
     <string name="output_save_device">保存设备</string>
     <string name="output_edit_note">编辑备注</string>
     <string name="output_note">备注</string>
+    <string name="output_note_optional">备注（可选，便于识别）</string>
     <string name="output_properties">设备属性</string>
     <string name="output_bluetooth_hint">使用系统已连接的蓝牙音频设备；请在系统蓝牙设置中配对</string>
     <string name="output_system_miplay">系统小米妙播</string>

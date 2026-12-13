@@ -17,6 +17,9 @@
 
 ### 构建
 - versionCode=301 / versionName=0.3.1
+- 单元测试 92 项通过（0 失败 / 0 跳过）
+- 正式签名 Release：`app-release.apk` 3,877,325 字节，SHA-256 `ebe7e90eaa4309c32de592b2494f83a9a70a7cbf7ded26455ad8838f86d0d839`；证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`
+- Debug APK 11,332,831 字节
 
 
 ## 0.3.0 (2026-12-13)

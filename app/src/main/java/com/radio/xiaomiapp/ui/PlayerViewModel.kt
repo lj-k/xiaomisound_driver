@@ -231,9 +231,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveDiscovered(device: SpeakerDiscovery.DiscoveredSpeaker) {
+    fun saveDiscovered(device: SpeakerDiscovery.DiscoveredSpeaker, note: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            speakerRepository.saveDiscovered(device)
+            val saved = speakerRepository.saveDiscovered(device)
+            if (!note.isNullOrBlank()) speakerRepository.updateNote(saved, note)
             AppLog.i(
                 "PlayerViewModel",
                 "保存扫描设备 ${device.name}@${device.ip} canCast=${device.canCast} channels=${device.channelText}"

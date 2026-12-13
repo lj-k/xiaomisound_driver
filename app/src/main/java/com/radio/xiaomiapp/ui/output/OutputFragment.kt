@@ -279,12 +279,27 @@ class OutputFragment : Fragment() {
             device.note?.takeIf { it.isNotBlank() }?.let { append("备注：").append(it).append('\n') }
         }
         if (item.discovered) {
+            val container = android.widget.LinearLayout(requireContext()).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(48, 8, 48, 0)
+            }
+            container.addView(android.widget.TextView(requireContext()).apply {
+                text = message
+                setTextIsSelectable(true)
+            })
+            val noteInput = EditText(requireContext()).apply {
+                hint = getString(R.string.output_note_optional)
+                setPadding(0, 24, 0, 0)
+            }
+            container.addView(noteInput)
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(device.name)
-                .setMessage(message)
+                .setView(container)
                 .setPositiveButton(R.string.output_save_device) { _, _ ->
                     val discovered = discoveredDevices.firstOrNull { it.ip == device.ipAddress }
-                    if (discovered != null) viewModel.saveDiscovered(discovered)
+                    if (discovered != null) {
+                        viewModel.saveDiscovered(discovered, noteInput.text?.toString())
+                    }
                 }
                 .setNegativeButton(R.string.common_cancel, null)
                 .show()
