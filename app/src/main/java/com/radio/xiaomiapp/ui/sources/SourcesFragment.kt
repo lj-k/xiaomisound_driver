@@ -16,8 +16,6 @@ import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -41,7 +39,7 @@ import kotlinx.coroutines.launch
 /**
  * 音频源列表页
  * 0.1.8：风格下拉项带半高小字备注，备注来自近义词库。
- * 版本：0.1.8
+ * 版本：0.3.0
  */
 class SourcesFragment : Fragment() {
 
@@ -85,26 +83,7 @@ class SourcesFragment : Fragment() {
         setupRecycler()
         setupSearch()
         setupFilters()
-        setupFab()
-        setupImeAndFab()
         observe()
-    }
-
-    /** 搜索键盘弹出时隐藏 FAB，避免“+”按钮上浮遮挡筛选标签 */
-    private fun setupImeAndFab() {
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            if (!pickMode) {
-                binding.fabAdd.visibility = if (ime > 0) View.GONE else View.VISIBLE
-            }
-            insets
-        }
-        binding.etSearch.setOnFocusChangeListener { _, hasFocus ->
-            if (!pickMode) {
-                binding.fabAdd.visibility = if (hasFocus) View.GONE else View.VISIBLE
-            }
-        }
-        ViewCompat.requestApplyInsets(binding.root)
     }
 
     private fun setupRecycler() {
@@ -161,10 +140,6 @@ class SourcesFragment : Fragment() {
         }
     }
 
-    private fun setupFab() {
-        binding.fabAdd.setOnClickListener { showAddDialog() }
-    }
-
     private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -209,7 +184,6 @@ class SourcesFragment : Fragment() {
                     viewModel.busy.collect { busy ->
                         if (busy) binding.tvProgress.setText(R.string.fetch_running)
                         else if (viewModel.checkProgress.value == null) binding.tvProgress.text = ""
-                        binding.fabAdd.isEnabled = !busy
                     }
                 }
                 launch {
@@ -385,15 +359,16 @@ class SourcesFragment : Fragment() {
             adapter.pickMode = enabled
             adapter.notifyDataSetChanged()
         }
-        if (_binding != null) {
-            binding.fabAdd.visibility = if (enabled) View.GONE else View.VISIBLE
-        }
     }
 
     // ============ 菜单与操作 ============
 
     fun handleMenu(itemId: Int): Boolean {
         return when (itemId) {
+            R.id.action_add_station -> {
+                showAddDialog()
+                true
+            }
             R.id.action_fetch_online -> {
                 showUpdateSourcesDialog()
                 true
@@ -547,8 +522,13 @@ class SourcesFragment : Fragment() {
             Toast.makeText(requireContext(), "请先在播放页选择音频源", Toast.LENGTH_SHORT).show()
             return
         }
-        val deviceId = state.deviceId.takeIf { it > 0 }
-        (activity as? MainActivity)?.openScheduleEditor(station.id, deviceId)
+        val targets = state.outputs
+            .map { com.radio.xiaomiapp.core.model.OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+            .ifEmpty { com.radio.xiaomiapp.core.model.OutputTarget.single(state.deviceId.takeIf { it > 0 }) }
+        (activity as? MainActivity)?.openScheduleEditor(
+            station.id,
+            com.radio.xiaomiapp.core.model.OutputTarget.encode(targets)
+        )
     }
 
     private fun showMoreMenu(station: RadioStation, anchor: View) {

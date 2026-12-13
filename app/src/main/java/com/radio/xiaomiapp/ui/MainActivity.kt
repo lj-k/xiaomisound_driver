@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 主界面：单 Activity + 三个标签页
- * 版本：0.1.5
+ * 版本：0.3.0
  */
 class MainActivity : AppCompatActivity() {
 
@@ -340,12 +340,15 @@ class MainActivity : AppCompatActivity() {
         showTab(Tab.PLAYER)
         lifecycleScope.launch {
             try {
-                val device = resolvePlayDevice()
-                val started = PlaybackService.play(this@MainActivity, station.id, device?.id)
+                val outputs = resolvePlayOutputs()
+                val started = PlaybackService.play(this@MainActivity, station.id, outputs)
                 if (!started) {
                     showMessage("无法启动播放服务，请检查后台运行权限")
                 }
-                AppLog.i("MainActivity", "播放电台 ${station.name}，设备=${device?.name ?: "本地"}")
+                AppLog.i(
+                    "MainActivity",
+                    "播放电台 ${station.name}，输出=${outputs.joinToString { it.deviceId?.toString() ?: "本地" }}"
+                )
             } catch (e: Exception) {
                 AppLog.e("MainActivity", "播放电台失败 ${station.name}", e)
                 showMessage("播放失败：${e.message ?: "未知错误"}")
@@ -353,18 +356,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun resolvePlayDevice(): com.radio.xiaomiapp.data.entity.SpeakerDevice? {
+    private suspend fun resolvePlayOutputs(): List<com.radio.xiaomiapp.core.model.OutputTarget> {
         val state = com.radio.xiaomiapp.player.PlayerStateHolder.state.value
-        val last = com.radio.xiaomiapp.player.PlaybackOutputPrefs.lastDeviceId(this)
-        return withContext(Dispatchers.IO) {
-            when {
-                // 正在投音箱时切台，保持同一设备
-                state.status != com.radio.xiaomiapp.player.PlayerStateHolder.Status.IDLE &&
-                    state.deviceId > 0 -> app.speakerRepository.getById(state.deviceId)
-                last == -1L -> null
-                last > 0 -> app.speakerRepository.getById(last)
-                else -> app.speakerRepository.getDefault()
+        if (state.status != com.radio.xiaomiapp.player.PlayerStateHolder.Status.IDLE &&
+            state.outputs.isNotEmpty()
+        ) {
+            return state.outputs.map {
+                com.radio.xiaomiapp.core.model.OutputTarget(
+                    it.deviceId.takeIf { id -> id > 0 },
+                    it.channels
+                )
             }
+        }
+        val saved = com.radio.xiaomiapp.player.PlaybackOutputPrefs.lastOutputs(this)
+        if (saved.isNotEmpty()) return saved
+        return withContext(Dispatchers.IO) {
+            val device = app.speakerRepository.getDefault()
+            com.radio.xiaomiapp.core.model.OutputTarget.single(device?.id)
         }
     }
 
@@ -388,8 +396,8 @@ class MainActivity : AppCompatActivity() {
         showTab(Tab.PLAYER)
         lifecycleScope.launch {
             try {
-                val device = resolvePlayDevice()
-                PlaybackService.play(this@MainActivity, station.id, device?.id)
+                val outputs = resolvePlayOutputs()
+                PlaybackService.play(this@MainActivity, station.id, outputs)
             } catch (e: Exception) {
                 AppLog.e("MainActivity", "选择电台后播放失败", e)
                 showMessage("播放失败：${e.message ?: "未知错误"}")
@@ -424,9 +432,9 @@ class MainActivity : AppCompatActivity() {
 
     // ============ 跨页面操作 ============
 
-    fun openScheduleEditor(stationId: Long?, deviceId: Long?) {
+    fun openScheduleEditor(stationId: Long?, outputsSpec: String?) {
         showTab(Tab.SCHEDULE)
-        scheduleFragment().openEditor(stationId, deviceId)
+        scheduleFragment().openEditor(stationId, outputsSpec)
     }
 
     fun showMessage(message: String) {

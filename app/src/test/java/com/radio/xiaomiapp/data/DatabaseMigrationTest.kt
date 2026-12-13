@@ -7,7 +7,7 @@ import java.sql.DriverManager
 
 /**
  * Room 1→2 迁移 SQL 的 JVM 验证（SQLite JDBC）
- * 版本：0.1.2
+ * 版本：0.3.0
  */
 class DatabaseMigrationTest {
 
@@ -151,6 +151,46 @@ class DatabaseMigrationTest {
                         assertEquals(null, rs.getString("udn"))
                         assertEquals(0L, rs.getLong("lastSeenAt"))
                     }
+            }
+        }
+    }
+
+    @Test
+    fun migration_3_to_4_addsOutputsSpec() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { st ->
+                st.execute(
+                    """
+                    CREATE TABLE schedule_tasks (
+                      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                      name TEXT NOT NULL,
+                      sourceId INTEGER NOT NULL,
+                      speakerId INTEGER,
+                      startTime TEXT NOT NULL,
+                      stopTime TEXT NOT NULL,
+                      repeatMode TEXT NOT NULL,
+                      customDays INTEGER NOT NULL,
+                      isEnabled INTEGER NOT NULL,
+                      createdAt INTEGER NOT NULL,
+                      updatedAt INTEGER NOT NULL,
+                      volume INTEGER NOT NULL DEFAULT 50,
+                      lastResult TEXT,
+                      lastRunAt INTEGER,
+                      preloadMinutes INTEGER NOT NULL DEFAULT 2
+                    )
+                    """.trimIndent()
+                )
+                st.execute(
+                    "INSERT INTO schedule_tasks (id,name,sourceId,startTime,stopTime,repeatMode,customDays,isEnabled,createdAt,updatedAt) " +
+                        "VALUES (1,'task',2,'08:00','09:00','DAILY',0,1,1,1)"
+                )
+                DatabaseMigrations.SQL_3_4.forEach { sql -> st.execute(sql) }
+            }
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT outputsSpec FROM schedule_tasks WHERE id=1").use { rs ->
+                    rs.next()
+                    assertEquals(null, rs.getString(1))
+                }
             }
         }
     }

@@ -14,12 +14,12 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 
 /**
- * 应用数据库（v3：定时预缓冲与节目单）
- * 版本：0.1.5
+ * 应用数据库（v4：定时多输出设备）
+ * 版本：0.3.0
  */
 @Database(
     entities = [RadioStation::class, SpeakerDevice::class, ScheduleTask::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -46,6 +46,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 3→4：定时任务增加 outputsSpec，保留全部数据 */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                DatabaseMigrations.SQL_3_4.forEach { db.execSQL(it) }
+            }
+        }
+
         fun get(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -53,7 +60,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "xiaomi_radio.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -21,13 +21,15 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * 局域网 HTTP 音频中继：把上游流以本机 WiFi 地址转发给音箱拉取
- * 版本：0.1.0
+ * 局域网 HTTP 音频中继：把上游流以本机 WiFi 地址转发给音箱拉取。
+ * 0.3.0：支持多个 DLNA 音箱同时拉流（矩阵播放），每个连接独立上游。
+ * 版本：0.3.0
  */
 class LocalRelayServer {
 
     companion object {
         private const val TAG = "LocalRelay"
+        private const val MAX_CLIENTS = 8
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,8 +52,9 @@ class LocalRelayServer {
     @Volatile
     private var generation: Int = 0
 
-    @Volatile
-    private var currentClient: Socket? = null
+    private val clients = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<Socket, Boolean>()
+    )
 
     /** 启动中继，失败返回 false（无 WiFi / 端口占用） */
     fun start(): Boolean {
@@ -62,7 +65,7 @@ class LocalRelayServer {
             return false
         }
         return runCatching {
-            val socket = ServerSocket(0, 1, InetAddress.getByName(ip))
+            val socket = ServerSocket(0, MAX_CLIENTS, InetAddress.getByName(ip))
             serverSocket = socket
             port = socket.localPort
             generation++
@@ -78,8 +81,8 @@ class LocalRelayServer {
     fun stop() {
         running = false
         generation++
-        runCatching { currentClient?.close() }
-        currentClient = null
+        clients.forEach { runCatching { it.close() } }
+        clients.clear()
         runCatching { serverSocket?.close() }
         acceptJob?.cancel()
         serverSocket = null
@@ -97,16 +100,19 @@ class LocalRelayServer {
     private suspend fun acceptLoop(socket: ServerSocket, gen: Int) {
         while (scope.isActive && running && generation == gen) {
             val connection = runCatching { socket.accept() }.getOrNull() ?: continue
-            // 单客户端：新连接关闭旧连接
-            runCatching { currentClient?.close() }
-            currentClient = connection
+            if (clients.size >= MAX_CLIENTS) {
+                AppLog.w(TAG, "中继连接数已达上限 $MAX_CLIENTS，拒绝新连接")
+                runCatching { connection.close() }
+                continue
+            }
+            clients += connection
             scope.launch {
                 try {
                     handle(connection, gen)
                 } catch (e: Exception) {
                     AppLog.w(TAG, "中继连接处理异常: ${e.message}")
                 } finally {
-                    if (currentClient === connection) currentClient = null
+                    clients -= connection
                     runCatching { connection.close() }
                 }
             }

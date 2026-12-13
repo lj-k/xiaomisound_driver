@@ -13,7 +13,7 @@ import com.radio.xiaomiapp.ui.MainActivity
 
 /**
  * 桌面小组件（4x1 与 2x2 两个 Provider，共用渲染逻辑）
- * 版本：0.1.2
+ * 版本：0.3.0
  */
 open class RadioWidgetProvider : AppWidgetProvider() {
 
@@ -100,13 +100,18 @@ open class RadioWidgetProvider : AppWidgetProvider() {
                     val snapshot = WidgetStateStore.read(context)
                     val idle = snapshot.status == "IDLE" || snapshot.status == "ERROR"
                     if (idle && snapshot.stationId > 0) {
-                        // 空闲时“播放/暂停”= 续播上次电台（含输出设备）
-                        PlaybackService.play(
-                            context,
-                            snapshot.stationId,
-                            snapshot.deviceId.takeIf { it > 0 },
-                            snapshot.volume
-                        )
+                        // 空闲时“播放/暂停”= 续播上次电台（含多输出设备）
+                        val outputs = com.radio.xiaomiapp.core.model.OutputTarget.decode(snapshot.outputsSpec)
+                        if (outputs.isNotEmpty()) {
+                            PlaybackService.play(context, snapshot.stationId, outputs, snapshot.volume)
+                        } else {
+                            PlaybackService.play(
+                                context,
+                                snapshot.stationId,
+                                snapshot.deviceId.takeIf { it > 0 },
+                                snapshot.volume
+                            )
+                        }
                     } else {
                         PlaybackService.toggle(context)
                     }
@@ -115,12 +120,17 @@ open class RadioWidgetProvider : AppWidgetProvider() {
                 ACTION_WIDGET_PLAY -> {
                     val snapshot = WidgetStateStore.read(context)
                     if (snapshot.stationId > 0) {
-                        PlaybackService.play(
-                            context,
-                            snapshot.stationId,
-                            snapshot.deviceId.takeIf { it > 0 },
-                            snapshot.volume
-                        )
+                        val outputs = com.radio.xiaomiapp.core.model.OutputTarget.decode(snapshot.outputsSpec)
+                        if (outputs.isNotEmpty()) {
+                            PlaybackService.play(context, snapshot.stationId, outputs, snapshot.volume)
+                        } else {
+                            PlaybackService.play(
+                                context,
+                                snapshot.stationId,
+                                snapshot.deviceId.takeIf { it > 0 },
+                                snapshot.volume
+                            )
+                        }
                     } else {
                         context.startActivity(
                             Intent(context, MainActivity::class.java)

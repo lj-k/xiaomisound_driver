@@ -17,30 +17,31 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.radio.xiaomiapp.R
+import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.core.util.TimeUtils
 import com.radio.xiaomiapp.data.entity.ScheduleTask
 import com.radio.xiaomiapp.databinding.SheetScheduleEditBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.ScheduleViewModel
+import com.radio.xiaomiapp.ui.widgets.OutputPicker
 import kotlinx.coroutines.launch
 
 /**
  * 定时任务新增/编辑
- * 0.2.0：输出设备允许 DLNA 与小米妙播直连，不再把无线音箱误判为“无 DLNA 地址”。
- * 版本：0.2.0
+ * 0.3.0：支持多输出设备与每设备声道选择。
+ * 版本：0.3.0
  */
 class ScheduleEditorSheet : DialogFragment() {
 
     companion object {
         private const val ARG_TASK_ID = "task_id"
         private const val ARG_STATION_ID = "station_id"
-        private const val ARG_DEVICE_ID = "device_id"
+        private const val ARG_OUTPUTS = "outputs_spec"
 
         private const val KEY_DRAFT = "draft"
         private const val KEY_STATION_ID = "d_station_id"
         private const val KEY_STATION_NAME = "d_station_name"
-        private const val KEY_SPEAKER_ID = "d_speaker_id"
-        private const val KEY_SPEAKER_NAME = "d_speaker_name"
+        private const val KEY_OUTPUTS = "d_outputs"
         private const val KEY_START = "d_start"
         private const val KEY_STOP = "d_stop"
         private const val KEY_REPEAT = "d_repeat"
@@ -51,12 +52,12 @@ class ScheduleEditorSheet : DialogFragment() {
         private const val KEY_VOLUME = "d_volume"
         private const val KEY_PRELOAD = "d_preload"
 
-        fun newInstance(taskId: Long, stationId: Long, deviceId: Long): ScheduleEditorSheet =
+        fun newInstance(taskId: Long, stationId: Long, outputsSpec: String?): ScheduleEditorSheet =
             ScheduleEditorSheet().apply {
                 arguments = Bundle().apply {
                     putLong(ARG_TASK_ID, taskId)
                     putLong(ARG_STATION_ID, stationId)
-                    putLong(ARG_DEVICE_ID, deviceId)
+                    putString(ARG_OUTPUTS, outputsSpec)
                 }
             }
     }
@@ -69,8 +70,7 @@ class ScheduleEditorSheet : DialogFragment() {
     private var editingTask: ScheduleTask? = null
     private var stationId = -1L
     private var stationName = ""
-    private var speakerId: Long? = null
-    private var speakerName = "手机本地"
+    private var outputs: List<OutputTarget> = emptyList()
     private var repeatMode = ScheduleTask.REPEAT_DAILY
     private var startTime = "08:00"
     private var stopTime = "08:30"
@@ -147,10 +147,7 @@ class ScheduleEditorSheet : DialogFragment() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.devices.collect { devices ->
-                    if (speakerId != null) {
-                        devices.firstOrNull { it.id == speakerId }?.let { speakerName = it.name }
-                    }
+                viewModel.devices.collect {
                     updateDeviceLabel()
                 }
             }
@@ -159,11 +156,10 @@ class ScheduleEditorSheet : DialogFragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.defaultDevice.collect { device ->
-                    if (taskId == 0L && !userChoseDevice && speakerId == null &&
+                    if (taskId == 0L && !userChoseDevice && outputs.isEmpty() &&
                         device != null && (device.canCast || device.supportsMiPlay)
                     ) {
-                        speakerId = device.id
-                        speakerName = device.name
+                        outputs = listOf(OutputTarget(device.id))
                         updateDeviceLabel()
                     }
                 }
@@ -206,8 +202,7 @@ class ScheduleEditorSheet : DialogFragment() {
         outState.putBoolean(KEY_DRAFT, true)
         outState.putLong(KEY_STATION_ID, stationId)
         outState.putString(KEY_STATION_NAME, stationName)
-        outState.putLong(KEY_SPEAKER_ID, speakerId ?: -1L)
-        outState.putString(KEY_SPEAKER_NAME, speakerName)
+        outState.putString(KEY_OUTPUTS, OutputTarget.encode(outputs))
         outState.putString(KEY_START, startTime)
         outState.putString(KEY_STOP, stopTime)
         outState.putString(KEY_REPEAT, repeatMode)
@@ -223,8 +218,7 @@ class ScheduleEditorSheet : DialogFragment() {
         if (saved == null || !saved.getBoolean(KEY_DRAFT, false)) return false
         stationId = saved.getLong(KEY_STATION_ID, -1)
         stationName = saved.getString(KEY_STATION_NAME).orEmpty()
-        speakerId = saved.getLong(KEY_SPEAKER_ID, -1L).takeIf { it > 0 }
-        speakerName = saved.getString(KEY_SPEAKER_NAME) ?: "手机本地"
+        outputs = OutputTarget.decode(saved.getString(KEY_OUTPUTS))
         startTime = saved.getString(KEY_START) ?: "08:00"
         stopTime = saved.getString(KEY_STOP) ?: "08:30"
         repeatMode = saved.getString(KEY_REPEAT) ?: ScheduleTask.REPEAT_DAILY
@@ -257,11 +251,13 @@ class ScheduleEditorSheet : DialogFragment() {
             stationName = state.stationName.takeIf { state.stationId == stationId } ?: ""
             binding.etName.setText("${stationName.ifBlank { "定时" }} 定时播放".trim())
         }
-        val argDevice = arguments?.getLong(ARG_DEVICE_ID, -1) ?: -1
-        speakerId = when {
-            argDevice > 0 -> argDevice
-            state.deviceId > 0 && state.stationId == stationId -> state.deviceId
-            else -> null
+        val argOutputs = OutputTarget.decode(arguments?.getString(ARG_OUTPUTS))
+        outputs = when {
+            argOutputs.isNotEmpty() -> argOutputs
+            state.stationId == stationId && state.outputs.isNotEmpty() ->
+                state.outputs.map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+            state.stationId == stationId && state.deviceId > 0 -> OutputTarget.single(state.deviceId)
+            else -> emptyList()
         }
         binding.btnStartTime.text = startTime
         binding.btnStopTime.text = stopTime
@@ -273,7 +269,7 @@ class ScheduleEditorSheet : DialogFragment() {
         editingTask = task
         binding.etName.setText(task.name)
         stationId = task.sourceId
-        speakerId = task.speakerId
+        outputs = task.outputTargets()
         startTime = task.startTime
         stopTime = task.stopTime
         repeatMode = task.repeatMode
@@ -357,6 +353,7 @@ class ScheduleEditorSheet : DialogFragment() {
         binding.btnStartTime.setOnClickListener { pickTime(true) }
         binding.btnStopTime.setOnClickListener { pickTime(false) }
         binding.btnSave.setOnClickListener { save() }
+        binding.btnCancel.setOnClickListener { dismissAllowingStateLoss() }
     }
 
     private fun pickStation() {
@@ -365,27 +362,14 @@ class ScheduleEditorSheet : DialogFragment() {
 
     private fun pickDevice() {
         userChoseDevice = true
-        val devices = viewModel.devices.value
-        val names = mutableListOf(getString(R.string.schedule_local))
-        names += devices.map { it.name }
-        android.app.AlertDialog.Builder(requireContext())
-            .setTitle(R.string.schedule_device)
-            .setItems(names.toTypedArray()) { _, which ->
-                if (which == 0) {
-                    speakerId = null
-                    speakerName = getString(R.string.schedule_local)
-                } else {
-                    val device = devices[which - 1]
-                    if (!device.canCast && !device.supportsMiPlay) {
-                        Toast.makeText(requireContext(), R.string.devices_no_dlna, Toast.LENGTH_LONG).show()
-                        return@setItems
-                    }
-                    speakerId = device.id
-                    speakerName = device.name
-                }
-                updateDeviceLabel()
-            }
-            .show()
+        OutputPicker.show(
+            requireContext(),
+            viewModel.devices.value,
+            outputs
+        ) { selected ->
+            outputs = selected
+            updateDeviceLabel()
+        }
     }
 
     private fun pickTime(isStart: Boolean) {
@@ -418,7 +402,16 @@ class ScheduleEditorSheet : DialogFragment() {
     }
 
     private fun updateDeviceLabel() {
-        binding.btnDevice.text = "${getString(R.string.schedule_device)}：$speakerName"
+        val deviceMap = viewModel.devices.value.associateBy { it.id }
+        val names = if (outputs.isEmpty()) {
+            listOf(getString(R.string.schedule_local))
+        } else {
+            outputs.map { target ->
+                target.deviceId?.let { deviceMap[it]?.name ?: "设备#$it" }
+                    ?: getString(R.string.schedule_local)
+            }
+        }
+        binding.btnDevice.text = "${getString(R.string.schedule_device)}：${names.joinToString(" + ")}"
     }
 
     private fun save() {
@@ -456,11 +449,13 @@ class ScheduleEditorSheet : DialogFragment() {
             return
         }
 
+        val normalizedOutputs = outputs.ifEmpty { OutputTarget.single(null) }
         val task = (editingTask ?: ScheduleTask(name = name, sourceId = stationId, startTime = startTime, stopTime = stopTime))
             .copy(
                 name = name,
                 sourceId = stationId,
-                speakerId = speakerId,
+                speakerId = normalizedOutputs.firstOrNull { it.deviceId != null }?.deviceId,
+                outputsSpec = OutputTarget.encode(normalizedOutputs),
                 startTime = startTime,
                 stopTime = stopTime,
                 repeatMode = repeatMode,

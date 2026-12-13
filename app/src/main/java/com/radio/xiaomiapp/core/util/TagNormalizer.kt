@@ -5,7 +5,8 @@ package com.radio.xiaomiapp.core.util
  * 词库依据实际拉取的 Radio Browser 目录（237 个国家写法、620 种语言写法、热门标签）。
  * 0.1.8：补齐俄语/阿拉伯语/德法西葡等外文风格别名，风格只保留中英文；新增风格备注词库。
  * 0.2.0：删除“该风格的电台节目”兜底备注，未知风格保持无备注。
- * 版本：0.2.0
+ * 0.3.0：补充 eclectic 风格备注。
+ * 版本：0.3.0
  */
 object TagNormalizer {
 
@@ -805,7 +806,8 @@ object TagNormalizer {
         "emergency" to "应急与公共预警广播",
         "student" to "校园广播与学生节目",
         "variety" to "综艺与综合娱乐",
-        "indie pop" to "独立流行"
+        "indie pop" to "独立流行",
+        "eclectic" to "跨风格人工选曲"
     )
 
     /** 风格备注（近义词库内置，随风格列表一起加载）；无备注时返回 null，不写兜底废话 */

@@ -4,7 +4,7 @@ package com.radio.xiaomiapp.core.util
  * 展示名称映射（筛选下拉与列表共用）
  * 0.1.3：补齐国家/语言/风格的归一化主词展示。
  * 0.1.8：新增青年风格；风格兜底只展示中英文。
- * 版本：0.1.8
+ * 版本：0.3.0
  */
 object DisplayLabels {
 
@@ -20,6 +20,9 @@ object DisplayLabels {
         "aifm" -> "AiFM"
         "icecast" -> "Icecast 目录"
         "somafm" -> "SomaFM"
+        "radioparadise" -> "Radio Paradise"
+        "onlyhit" -> "OnlyHit"
+        "swissradio" -> "Radio Swiss"
         else -> id
     }
 
@@ -213,6 +216,7 @@ object DisplayLabels {
         "public" -> "公共广播"
         "world" -> "世界音乐"
         "soundtrack" -> "原声"
+        "eclectic" -> "折衷"
         "disco" -> "迪斯科"
         "blues" -> "蓝调"
         "60s" -> "60年代"

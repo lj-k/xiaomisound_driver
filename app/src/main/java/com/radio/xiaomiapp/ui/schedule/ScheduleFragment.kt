@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务列表页
- * 版本：0.1.3
+ * 版本：0.3.0
  */
 class ScheduleFragment : Fragment() {
 
@@ -65,7 +65,6 @@ class ScheduleFragment : Fragment() {
         )
         binding.recyclerSchedule.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerSchedule.adapter = adapter
-        binding.fabAddTask.setOnClickListener { openEditor(null, null) }
 
         binding.tvAlarmTip.setOnClickListener { showAlarmPermissionDialog() }
 
@@ -182,11 +181,13 @@ class ScheduleFragment : Fragment() {
                             val next = if (task.isEnabled) {
                                 TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays)
                             } else null
+                            val outputNames = task.outputTargets().map { target ->
+                                target.deviceId?.let { deviceMap[it]?.name } ?: getString(R.string.schedule_local)
+                            }
                             ScheduleItem(
                                 task = task,
                                 stationName = stationMap[task.sourceId]?.name,
-                                deviceName = task.speakerId?.let { deviceMap[it]?.name }
-                                    ?: getString(R.string.schedule_local),
+                                deviceName = outputNames.joinToString(" + "),
                                 nextTriggerAt = next,
                                 lastResult = buildLastResult(task)
                             )
@@ -219,17 +220,20 @@ class ScheduleFragment : Fragment() {
         }
     }
 
-    fun openEditor(stationId: Long?, deviceId: Long?) {
+    fun openEditor(stationId: Long?, outputsSpec: String?) {
         if (!isAdded) return
         // 避免小组件重复点击叠加多个编辑弹窗
         if (parentFragmentManager.findFragmentByTag("schedule_editor") != null) return
-        ScheduleEditorSheet.newInstance(taskId = 0, stationId = stationId ?: -1, deviceId = deviceId ?: -1)
-            .show(parentFragmentManager, "schedule_editor")
+        ScheduleEditorSheet.newInstance(
+            taskId = 0,
+            stationId = stationId ?: -1,
+            outputsSpec = outputsSpec
+        ).show(parentFragmentManager, "schedule_editor")
     }
 
     private fun openEditorById(taskId: Long) {
         if (parentFragmentManager.findFragmentByTag("schedule_editor") != null) return
-        ScheduleEditorSheet.newInstance(taskId = taskId, stationId = -1, deviceId = -1)
+        ScheduleEditorSheet.newInstance(taskId = taskId, stationId = -1, outputsSpec = null)
             .show(parentFragmentManager, "schedule_editor")
     }
 

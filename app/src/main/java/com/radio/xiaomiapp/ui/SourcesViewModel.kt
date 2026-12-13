@@ -10,6 +10,7 @@ import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.util.StationFacets
 import com.radio.xiaomiapp.core.util.StationFilter
 import com.radio.xiaomiapp.core.util.StationFilterEngine
+import com.radio.xiaomiapp.core.util.TestConcurrency
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.sources.PlaylistParser
 import com.radio.xiaomiapp.sources.ProviderResult
@@ -33,7 +34,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 电台源 ViewModel
- * 版本：0.1.4
+ * 版本：0.3.0
  */
 class SourcesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -277,7 +278,13 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
         }
         if (_checkProgress.value != null) return
         viewModelScope.launch(Dispatchers.IO) {
-            val semaphore = Semaphore(4)
+            val permits = TestConcurrency.permitCount(
+                taskCount = stations.size,
+                cores = Runtime.getRuntime().availableProcessors(),
+                totalMemoryMb = totalMemoryMb()
+            )
+            val semaphore = Semaphore(permits)
+            AppLog.i("SourcesViewModel", "批量检测并发度=$permits，电台=${stations.size}")
             val client = OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
@@ -297,8 +304,8 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
                             if (ok) okIds.add(station.id) else failIds.add(station.id)
                             synchronized(this@SourcesViewModel) {
                                 done++
-                                // 节流进度回调，避免 4481 次主线程刷新
-                                if (done % 16 == 0 || done == total) {
+                                // 节流进度回调，避免数千次主线程刷新
+                                if (done % permits == 0 || done == total) {
                                     _checkProgress.value = done to total
                                 }
                             }
@@ -329,6 +336,15 @@ class SourcesViewModel(application: Application) : AndroidViewModel(application)
             )
             _message.value = if (ok) "${station.name} 可连接" else "${station.name} 无法连接"
         }
+    }
+
+    /** 整机内存（MB），用于决定批量检测并发度 */
+    private fun totalMemoryMb(): Int {
+        val manager = getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE)
+            as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        return (info.totalMem / (1024 * 1024)).toInt()
     }
 
     private fun checkUrl(client: OkHttpClient, url: String): Boolean {

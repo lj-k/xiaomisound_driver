@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务触发接收器
- * 版本：0.1.5
+ * 版本：0.3.0
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -136,7 +136,7 @@ class ScheduleReceiver : BroadcastReceiver() {
             val started = PlaybackService.play(
                 context,
                 station.id,
-                task.speakerId,
+                task.outputTargets(),
                 task.volume,
                 useTimeshift = true
             )

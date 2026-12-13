@@ -3,10 +3,12 @@ package com.radio.xiaomiapp.data.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.radio.xiaomiapp.core.model.OutputTarget
 
 /**
  * 定时播放任务（沿用旧表名与旧列名以支持无损升级）
- * 版本：0.1.5
+ * 0.3.0：增加多输出设备与声道配置。
+ * 版本：0.3.0
  */
 @Entity(tableName = "schedule_tasks")
 data class ScheduleTask(
@@ -46,8 +48,15 @@ data class ScheduleTask(
     /** 最近执行结果说明 */
     val lastResult: String? = null,
 
-    val lastRunAt: Long? = null
+    val lastRunAt: Long? = null,
+
+    /** 多输出设备与声道：`设备ID:声道;设备ID:声道`，空表示沿用 speakerId */
+    val outputsSpec: String? = null
 ) {
+    /** 兼容旧任务：没有 outputsSpec 时回退到单个 speakerId */
+    fun outputTargets(): List<OutputTarget> =
+        OutputTarget.decode(outputsSpec).ifEmpty { OutputTarget.single(speakerId) }
+
     companion object {
         const val REPEAT_ONCE = "ONCE"
         const val REPEAT_DAILY = "DAILY"

@@ -29,12 +29,15 @@ import com.radio.xiaomiapp.casting.MiPlayEngine
 import com.radio.xiaomiapp.casting.MiPlayPcmSink
 import com.radio.xiaomiapp.casting.MiPlayRenderersFactory
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.model.ChannelMode
+import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.DlnaClient
 import com.radio.xiaomiapp.sources.PlaylistParser
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.widget.RadioWidgetProvider
+import com.suitius.dlnacast.audio.AudioChannelRoute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,9 +46,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 播放前台服务：本地 ExoPlayer 与 DLNA 音箱播放
- * 0.1.3：规范化 MediaStyle 媒体通知，澎湃OS/红米K60U 超级岛将自动展示播放卡片。
- * 版本：0.1.7
+ * 播放前台服务：本地 ExoPlayer、DLNA 与小米妙播的矩阵播放。
+ * 0.3.0：支持同时选择多个输出设备；小米妙播与本地可按声道路由。
+ * 版本：0.3.0
  */
 class PlaybackService : Service() {
 
@@ -64,6 +67,7 @@ class PlaybackService : Service() {
 
         const val EXTRA_STATION_ID = "station_id"
         const val EXTRA_DEVICE_ID = "device_id"
+        const val EXTRA_OUTPUTS = "outputs_spec"
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
         const val EXTRA_USE_TIMESHIFT = "use_timeshift"
@@ -72,19 +76,31 @@ class PlaybackService : Service() {
         fun play(
             context: Context,
             stationId: Long,
-            deviceId: Long?,
+            outputs: List<OutputTarget>,
             volume: Int? = null,
             useTimeshift: Boolean = false
         ): Boolean {
+            val normalized = outputs.distinctBy { it.deviceId }.take(OutputTarget.MAX_OUTPUTS)
+                .ifEmpty { OutputTarget.single(null) }
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_PLAY
                 putExtra(EXTRA_STATION_ID, stationId)
-                putExtra(EXTRA_DEVICE_ID, deviceId ?: -1L)
+                putExtra(EXTRA_OUTPUTS, OutputTarget.encode(normalized))
+                putExtra(EXTRA_DEVICE_ID, normalized.firstOrNull { it.deviceId != null }?.deviceId ?: -1L)
                 putExtra(EXTRA_USE_TIMESHIFT, useTimeshift)
                 if (volume != null) putExtra(EXTRA_VOLUME, volume)
             }
             return start(context, intent)
         }
+
+        /** 兼容单设备调用 */
+        fun play(
+            context: Context,
+            stationId: Long,
+            deviceId: Long?,
+            volume: Int? = null,
+            useTimeshift: Boolean = false
+        ): Boolean = play(context, stationId, OutputTarget.single(deviceId), volume, useTimeshift)
 
         /** 定时预缓冲：提前把流录制到本地，开始时间播放延迟音频 */
         fun prepareTimeshift(
@@ -130,7 +146,7 @@ class PlaybackService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var localPlayer: ExoPlayer? = null
-    private var dlnaClient: DlnaClient? = null
+    private val dlnaClients = LinkedHashMap<Long, DlnaClient>()
     private val relay = LocalRelayServer()
     private var playJob: Job? = null
     private var sessionId = 0
@@ -141,6 +157,8 @@ class PlaybackService : Service() {
     private var timeshiftStationId: Long = -1L
     private var timeshiftWakeLock: PowerManager.WakeLock? = null
     private var miPlayEngine: MiPlayEngine? = null
+    private var localOutputActive = false
+    private var activeOutputs: List<OutputTarget> = emptyList()
 
     /** 媒体通知的大图：无专辑图时使用应用图标，保证超级岛播放卡片完整 */
     private val defaultArtwork by lazy {
@@ -164,13 +182,15 @@ class PlaybackService : Service() {
             ACTION_PLAY -> {
                 ensureForeground("正在连接…", "准备播放")
                 val stationId = intent.getLongExtra(EXTRA_STATION_ID, -1)
-                val deviceId = intent.getLongExtra(EXTRA_DEVICE_ID, -1).takeIf { it > 0 }
+                val legacyDeviceId = intent.getLongExtra(EXTRA_DEVICE_ID, -1).takeIf { it > 0 }
+                val outputs = OutputTarget.decode(intent.getStringExtra(EXTRA_OUTPUTS))
+                    .ifEmpty { OutputTarget.single(legacyDeviceId) }
                 val volume = intent.getIntExtra(EXTRA_VOLUME, -1)
                 val useTimeshift = intent.getBooleanExtra(EXTRA_USE_TIMESHIFT, false)
                 if (volume in 0..100) {
                     PlayerStateHolder.update { it.copy(volume = volume) }
                 }
-                if (stationId > 0) startPlayback(stationId, deviceId, useTimeshift)
+                if (stationId > 0) startPlayback(stationId, outputs, useTimeshift)
             }
             ACTION_PREPARE_TIMESHIFT -> {
                 ensureForeground("预缓冲中…", "正在连接并录制音频流")
@@ -212,9 +232,7 @@ class PlaybackService : Service() {
         miPlayEngine = null
         releaseLocalPlayer()
         relay.stop()
-        val dlna = dlnaClient
-        dlnaClient = null
-        if (dlna != null) scope.launch(Dispatchers.IO) { runCatching { dlna.stop() } }
+        releaseDlna()
         audioFocus?.abandon()
         mediaSession?.isActive = false
         mediaSession?.release()
@@ -258,29 +276,37 @@ class PlaybackService : Service() {
         audioFocus = AudioFocusManager(
             this,
             onPause = {
-                if (PlayerStateHolder.state.value.mode == PlayerStateHolder.Mode.SPEAKER) {
-                    val client = dlnaClient
-                    if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.pause() } }
+                if (PlayerStateHolder.state.value.outputs.any { it.mode != PlayerStateHolder.Mode.LOCAL }) {
+                    localPlayer?.pause()
+                    miPlayEngine?.pause()
+                    dlnaClients.values.forEach { client ->
+                        scope.launch(Dispatchers.IO) { runCatching { client.pause() } }
+                    }
                     PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PAUSED) }
                     updateNotification(PlayerStateHolder.state.value.stationName, "焦点丢失，已暂停")
                 }
             },
             onResume = {
-                if (PlayerStateHolder.state.value.mode == PlayerStateHolder.Mode.SPEAKER) {
-                    val client = dlnaClient
-                    if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.play() } }
+                if (PlayerStateHolder.state.value.outputs.any { it.mode != PlayerStateHolder.Mode.LOCAL }) {
+                    localPlayer?.play()
+                    miPlayEngine?.resume()
+                    dlnaClients.values.forEach { client ->
+                        scope.launch(Dispatchers.IO) { runCatching { client.play() } }
+                    }
                     PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING) }
                     updateNotification(PlayerStateHolder.state.value.stationName, "焦点恢复，继续播放")
                 }
             },
             onDuck = {
-                val client = dlnaClient
-                if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.setVolume(20) } }
+                dlnaClients.values.forEach { client ->
+                    scope.launch(Dispatchers.IO) { runCatching { client.setVolume(20) } }
+                }
             },
             onUnduck = {
-                val client = dlnaClient
                 val volume = PlayerStateHolder.state.value.volume
-                if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
+                dlnaClients.values.forEach { client ->
+                    scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
+                }
             }
         )
     }
@@ -400,18 +426,27 @@ class PlaybackService : Service() {
         timeshiftWakeLock = null
     }
 
-    private fun startPlayback(stationId: Long, deviceId: Long?, useTimeshift: Boolean = false) {
+    private fun startPlayback(
+        stationId: Long,
+        requestedOutputs: List<OutputTarget>,
+        useTimeshift: Boolean = false
+    ) {
         playJob?.cancel()
         sessionId++
         val currentSession = sessionId
-        val relay = timeshift
-        val canUseTimeshift = useTimeshift && relay != null && relay.isReady &&
+        val relayState = timeshift
+        val canUseTimeshift = useTimeshift && relayState != null && relayState.isReady &&
             timeshiftStationId == stationId
         if (!canUseTimeshift) stopTimeshift()
+
+        val targets = requestedOutputs.distinctBy { it.deviceId }
+            .take(OutputTarget.MAX_OUTPUTS)
+            .ifEmpty { OutputTarget.single(null) }
 
         playJob = scope.launch {
             try {
                 stopEngines()
+                activeOutputs = targets
                 PlayerStateHolder.update {
                     it.copy(
                         stationId = stationId,
@@ -422,10 +457,13 @@ class PlaybackService : Service() {
                 updateNotification("正在连接…", "")
 
                 val app = application as RadioApplication
-                val (station, device) = withContext(Dispatchers.IO) {
+                val (station, deviceMap) = withContext(Dispatchers.IO) {
                     val station = app.stationRepository.getById(stationId)
-                    val device = deviceId?.let { app.speakerRepository.getById(it) }
-                    station to device
+                    val devices = targets.mapNotNull { it.deviceId }
+                        .distinct()
+                        .mapNotNull { id -> app.speakerRepository.getById(id)?.let { id to it } }
+                        .toMap()
+                    station to devices
                 }
                 if (station == null) {
                     fail("电台不存在，可能已被删除")
@@ -433,21 +471,21 @@ class PlaybackService : Service() {
                 }
                 if (currentSession != sessionId) return@launch
 
-                AppLog.i(TAG, "播放 ${station.name} mode=${if (device != null) "speaker" else "local"}")
+                AppLog.i(
+                    TAG,
+                    "播放 ${station.name} 输出=${targets.joinToString { "${it.deviceId ?: "本地"}:${it.channels.id}" }}"
+                )
                 PlayerStateHolder.update {
                     it.copy(
                         stationId = station.id,
                         stationName = station.name,
                         stationSubtitle = buildSubtitle(station),
-                        deviceId = device?.id ?: -1,
-                        deviceName = device?.name ?: "手机本地",
-                        mode = if (device != null) PlayerStateHolder.Mode.SPEAKER else PlayerStateHolder.Mode.LOCAL,
                         error = null
                     )
                 }
                 updateNotification(station.name, "正在缓冲…")
 
-                val timeshiftUrl = if (canUseTimeshift) relay?.streamUrl() else null
+                val timeshiftUrl = if (canUseTimeshift) relayState?.streamUrl() else null
                 if (canUseTimeshift && timeshiftUrl == null) {
                     AppLog.w(TAG, "预缓冲地址不可用，回退实时流")
                     stopTimeshift()
@@ -460,34 +498,151 @@ class PlaybackService : Service() {
                     AppLog.i(TAG, "使用预缓冲延迟流 ${station.name}")
                 }
 
-                if (device != null && device.supportsMiPlay) {
-                    playMiPlay(station, resolvedUrl, device, currentSession)
-                } else if (device != null && device.canCast) {
+                val volume = PlayerStateHolder.state.value.volume
+                val started = mutableListOf<PlayerStateHolder.OutputState>()
+                val errors = mutableListOf<String>()
+
+                val localTarget = targets.firstOrNull { it.deviceId == null }
+                val miPlayOutputs = targets.mapNotNull { target ->
+                    val device = target.deviceId?.let { deviceMap[it] } ?: return@mapNotNull null
+                    if (device.supportsMiPlay) device to target.channels else null
+                }
+                val dlnaOutputs = targets.mapNotNull { target ->
+                    val device = target.deviceId?.let { deviceMap[it] } ?: return@mapNotNull null
+                    if (!device.supportsMiPlay && device.canCast) device to target.channels else null
+                }
+                targets.mapNotNull { target ->
+                    val device = target.deviceId?.let { deviceMap[it] } ?: return@mapNotNull null
+                    if (!device.supportsMiPlay && !device.canCast) device else null
+                }.forEach { errors += "${it.name} 缺少可用的投放方式" }
+
+                // DLNA：多个音箱同时拉取本机中继
+                if (dlnaOutputs.isNotEmpty()) {
                     if (resolvedUrl.contains(".m3u8", true)) {
-                        AppLog.w(TAG, "HLS 流不被 DLNA 支持，回退本地播放")
-                        playLocal(station, resolvedUrl)
-                        PlayerStateHolder.update { it.copy(error = "该电台为 HLS 流，音箱不支持，已切换手机播放") }
+                        errors += "HLS 流不支持 DLNA 输出"
+                    } else if (!relay.start()) {
+                        errors += "无法启动本机音频中继"
                     } else {
-                        val success = playOnSpeaker(station, resolvedUrl, device)
-                        if (!success) {
-                            AppLog.w(TAG, "音箱播放失败，降级手机本地")
-                            playLocal(station, resolvedUrl)
-                            PlayerStateHolder.update { it.copy(error = "音箱连接失败，已切换手机播放") }
+                        val localUrl = relay.localStreamUrl(resolvedUrl)
+                        if (localUrl == null) {
+                            errors += "无法获取本机局域网地址"
+                        } else {
+                            audioFocus?.request()
+                            dlnaOutputs.forEach { (device, _) ->
+                                if (startDlnaOutput(device, localUrl, volume)) {
+                                    started += PlayerStateHolder.OutputState(
+                                        device.id,
+                                        device.name,
+                                        PlayerStateHolder.Mode.SPEAKER,
+                                        ChannelMode.STEREO
+                                    )
+                                } else {
+                                    errors += "${device.name} 连接失败"
+                                    releaseDlna(device.id)
+                                }
+                            }
                         }
                     }
-                } else {
-                    if (device != null) {
-                        AppLog.w(
-                            TAG,
-                            "设备 ${device.name}(${device.ipAddress}) 缺少 DLNA 控制地址，回退手机播放"
+                }
+
+                // 本地与妙播共用一次解码；妙播静音分流，本地按声道输出
+                var appDecodeStarted = false
+                if (localTarget != null || miPlayOutputs.isNotEmpty()) {
+                    val sink = if (miPlayOutputs.isNotEmpty()) MiPlayPcmSink() else null
+                    val player = createAppPlayer(
+                        station = station,
+                        url = resolvedUrl,
+                        currentSession = currentSession,
+                        sink = sink,
+                        localChannels = localTarget?.channels,
+                        localSelected = localTarget != null,
+                        volume = volume
+                    )
+                    localPlayer = player
+                    localOutputActive = localTarget != null
+                    appDecodeStarted = true
+                    if (localTarget != null) {
+                        started += PlayerStateHolder.OutputState(
+                            -1L,
+                            "手机本地",
+                            PlayerStateHolder.Mode.LOCAL,
+                            localTarget.channels
                         )
-                        PlayerStateHolder.update { it.copy(error = "该设备未提供 DLNA 控制地址，已使用手机播放") }
                     }
+                    if (miPlayOutputs.isNotEmpty()) {
+                        val engine = MiPlayEngine(this@PlaybackService)
+                        miPlayEngine = engine
+                        val castResult = withContext(Dispatchers.IO) {
+                            engine.start(
+                                miPlayOutputs.map { (device, channels) ->
+                                    device.toCastDevice() to channels.toRoute()
+                                }
+                            ) { status -> updateNotification(station.name, "妙播：$status") }
+                        }
+                        if (currentSession != sessionId) {
+                            engine.stop()
+                            return@launch
+                        }
+                        if (castResult.isSuccess) {
+                            miPlayOutputs.forEach { (device, channels) ->
+                                started += PlayerStateHolder.OutputState(
+                                    device.id,
+                                    device.name,
+                                    PlayerStateHolder.Mode.MIPLAY,
+                                    channels
+                                )
+                            }
+                        } else {
+                            val message = castResult.exceptionOrNull()?.message ?: "未知错误"
+                            AppLog.e(TAG, "MiPlay 矩阵直投失败：$message")
+                            engine.stop()
+                            miPlayEngine = null
+                            errors += "小米妙播失败：$message"
+                            if (localTarget == null) {
+                                // 没有本地输出时恢复手机出声，避免完全无声
+                                localPlayer?.volume = volume / 100f
+                                localOutputActive = true
+                                started += PlayerStateHolder.OutputState(
+                                    -1L,
+                                    "手机本地",
+                                    PlayerStateHolder.Mode.LOCAL,
+                                    ChannelMode.STEREO
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (started.isEmpty()) {
+                    AppLog.w(TAG, "所有输出设备均失败，回退手机本地")
                     playLocal(station, resolvedUrl)
+                    PlayerStateHolder.update {
+                        it.copy(error = errors.joinToString("；").ifBlank { "输出设备连接失败，已切换手机播放" })
+                    }
+                } else {
+                    val modes = started.map { it.mode }.distinct()
+                    val mode = if (modes.size == 1) modes.first() else PlayerStateHolder.Mode.MULTI
+                    val names = started.joinToString(" + ") { it.deviceName }
+                    val firstRemote = started.firstOrNull { it.deviceId > 0 }?.deviceId ?: -1L
+                    PlayerStateHolder.update {
+                        it.copy(
+                            deviceId = firstRemote,
+                            deviceName = names.ifBlank { "手机本地" },
+                            mode = mode,
+                            outputs = started,
+                            status = if (appDecodeStarted) {
+                                PlayerStateHolder.Status.BUFFERING
+                            } else {
+                                PlayerStateHolder.Status.PLAYING
+                            },
+                            error = errors.takeIf { list -> list.isNotEmpty() }?.joinToString("；")
+                        )
+                    }
+                    updateNotification(station.name, names.ifBlank { "手机本地" })
+                    AppLog.i(TAG, "矩阵播放已建立：$names")
                 }
                 withContext(Dispatchers.IO) { app.stationRepository.markPlayed(station.id) }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // 快速切台时旧任务被取消是正常流程，不能当成播放失败提示
                 throw e
             } catch (e: Exception) {
                 AppLog.e(TAG, "播放流程异常", e)
@@ -496,100 +651,95 @@ class PlaybackService : Service() {
         }
     }
 
-    private suspend fun playMiPlay(
+    private fun createAppPlayer(
         station: RadioStation,
         url: String,
-        device: SpeakerDevice,
-        currentSession: Int
-    ) {
-        releaseDlna()
-        relay.stop()
-        withContext(Dispatchers.Main.immediate) {
-            releaseLocalPlayer()
-            val sink = MiPlayPcmSink()
-            val player = ExoPlayer.Builder(
-                this@PlaybackService,
-                MiPlayRenderersFactory(this@PlaybackService, sink)
-            ).build()
-            localPlayer = player
-            player.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    when (playbackState) {
-                        Player.STATE_BUFFERING -> PlayerStateHolder.update {
-                            it.copy(status = PlayerStateHolder.Status.BUFFERING)
-                        }
-                        Player.STATE_READY -> PlayerStateHolder.update {
-                            if (it.mode == PlayerStateHolder.Mode.MIPLAY) {
-                                it.copy(status = PlayerStateHolder.Status.PLAYING)
-                            } else it
-                        }
-                        Player.STATE_ENDED -> PlayerStateHolder.update {
-                            it.copy(status = PlayerStateHolder.Status.IDLE)
-                        }
-                    }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    AppLog.e(TAG, "MiPlay 本地解码错误: ${error.errorCodeName}", error)
-                    PlayerStateHolder.update {
-                        it.copy(status = PlayerStateHolder.Status.ERROR, error = friendlyError(error))
-                    }
-                }
-            })
-            // 本地静音，声音只走音箱；失败时再恢复本地音量
-            player.volume = 0f
-            player.setMediaItem(MediaItem.fromUri(url))
-            player.prepare()
-            player.play()
-        }
-
-        val engine = MiPlayEngine(this@PlaybackService)
-        miPlayEngine = engine
-        val castDevice = com.radio.xiaomiapp.casting.CastDevice(
-            id = "miplay:${device.ipAddress}",
-            name = device.name,
-            protocol = com.radio.xiaomiapp.casting.CastProtocol.MIPLAY,
-            host = device.ipAddress,
-            canPlay = true
+        currentSession: Int,
+        sink: MiPlayPcmSink?,
+        localChannels: ChannelMode?,
+        localSelected: Boolean,
+        volume: Int
+    ): ExoPlayer {
+        val attributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        val player = ExoPlayer.Builder(
+            this,
+            MiPlayRenderersFactory(this, sink, localChannels)
         )
-        val result = engine.start(castDevice) { status ->
-            updateNotification(station.name, "妙播直连：$status")
-        }
-        if (currentSession != sessionId) {
-            engine.stop()
-            return
-        }
-        if (result.isFailure) {
-            val message = result.exceptionOrNull()?.message ?: "未知错误"
-            AppLog.e(TAG, "MiPlay 直投失败 ${device.name}: $message")
-            engine.stop()
-            miPlayEngine = null
-            withContext(Dispatchers.Main.immediate) {
-                localPlayer?.volume = PlayerStateHolder.state.value.volume / 100f
+            .setAudioAttributes(attributes, true)
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (currentSession != sessionId) return
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.BUFFERING) }
+                    }
+                    Player.STATE_READY -> {
+                        PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING) }
+                        updateNotification(station.name, "播放中")
+                    }
+                    Player.STATE_ENDED -> {
+                        PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE) }
+                    }
+                }
             }
-            PlayerStateHolder.update {
-                it.copy(
-                    mode = PlayerStateHolder.Mode.LOCAL,
-                    deviceId = -1,
-                    deviceName = "手机本地",
-                    status = PlayerStateHolder.Status.PLAYING,
-                    error = "小米妙播直连失败，已切换手机播放：$message"
-                )
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (currentSession != sessionId) return
+                AppLog.e(TAG, "解码播放错误: ${error.errorCodeName}", error)
+                PlayerStateHolder.update {
+                    it.copy(status = PlayerStateHolder.Status.ERROR, error = friendlyError(error))
+                }
+                updateNotification(station.name, "播放失败")
             }
-            updateNotification(station.name, "妙播失败，手机播放")
-        } else {
-            PlayerStateHolder.update {
-                it.copy(
-                    mode = PlayerStateHolder.Mode.MIPLAY,
-                    deviceId = device.id,
-                    deviceName = device.name,
-                    status = PlayerStateHolder.Status.PLAYING,
-                    error = null
-                )
-            }
-            updateNotification(station.name, "小米妙播直连：${device.name}")
-            AppLog.i(TAG, "MiPlay 直投已建立 ${device.name}(${device.ipAddress})")
+        })
+        // 只有选中手机本地时才出声；纯妙播输出保持静音
+        player.volume = if (localSelected) volume / 100f else 0f
+        player.setMediaItem(MediaItem.fromUri(url))
+        player.prepare()
+        player.play()
+        return player
+    }
+
+    private suspend fun startDlnaOutput(
+        device: SpeakerDevice,
+        localUrl: String,
+        volume: Int
+    ): Boolean {
+        val controlUrl = device.dlnaControlUrl ?: return false
+        val client = DlnaClient(controlUrl, device.dlnaRenderingControlUrl)
+        dlnaClients[device.id] = client
+        val setUri = client.setAvTransportUri(localUrl)
+        if (setUri.isFailure) {
+            AppLog.w(TAG, "音箱 ${device.name} 不接受该音频流: ${setUri.exceptionOrNull()?.message}")
+            return false
         }
+        val play = client.play()
+        if (play.isFailure) {
+            AppLog.w(TAG, "音箱 ${device.name} 播放失败: ${play.exceptionOrNull()?.message}")
+            return false
+        }
+        client.setVolume(volume)
+        AppLog.i(TAG, "DLNA 播放已下发：${device.name}")
+        launchStatusPolling(device.id, client, device.name)
+        return true
+    }
+
+    private fun SpeakerDevice.toCastDevice() = com.radio.xiaomiapp.casting.CastDevice(
+        id = "miplay:$ipAddress",
+        name = name,
+        protocol = com.radio.xiaomiapp.casting.CastProtocol.MIPLAY,
+        host = ipAddress,
+        canPlay = true
+    )
+
+    private fun ChannelMode.toRoute(): AudioChannelRoute = when (this) {
+        ChannelMode.LEFT -> AudioChannelRoute.LeftAsMono
+        ChannelMode.RIGHT -> AudioChannelRoute.RightAsMono
+        else -> AudioChannelRoute.Stereo
     }
 
     private suspend fun playLocal(station: RadioStation, url: String) {
@@ -640,82 +790,40 @@ class PlaybackService : Service() {
             player.volume = PlayerStateHolder.state.value.volume / 100f
             player.prepare()
             player.play()
+            localOutputActive = true
+            activeOutputs = OutputTarget.single(null)
             PlayerStateHolder.update {
                 it.copy(
                     mode = PlayerStateHolder.Mode.LOCAL,
                     deviceName = "手机本地",
                     deviceId = -1,
+                    outputs = listOf(
+                        PlayerStateHolder.OutputState(-1L, "手机本地", PlayerStateHolder.Mode.LOCAL)
+                    ),
                     status = PlayerStateHolder.Status.BUFFERING
                 )
             }
         }
     }
 
-    private suspend fun playOnSpeaker(station: RadioStation, url: String, device: SpeakerDevice): Boolean {
-        releaseLocalPlayer()
-        if (!relay.start()) {
-            AppLog.e(TAG, "无法启动本机音频中继")
-            return false
-        }
-        val localUrl = relay.localStreamUrl(url)
-        if (localUrl == null) {
-            AppLog.e(TAG, "无法获取本机局域网地址")
-            return false
-        }
-        audioFocus?.request()
-        AppLog.i(TAG, "音箱拉流地址=$localUrl")
-
-        val client = DlnaClient(device.dlnaControlUrl!!, device.dlnaRenderingControlUrl)
-        dlnaClient = client
-        PlayerStateHolder.update {
-            it.copy(
-                mode = PlayerStateHolder.Mode.SPEAKER,
-                deviceId = device.id,
-                deviceName = device.name,
-                status = PlayerStateHolder.Status.CONNECTING
-            )
-        }
-
-        val setUri = client.setAvTransportUri(localUrl)
-        if (setUri.isFailure) {
-            AppLog.w(TAG, "音箱不接受该音频流: ${setUri.exceptionOrNull()?.message}")
-            return false
-        }
-        val play = client.play()
-        if (play.isFailure) {
-            AppLog.w(TAG, "音箱播放失败: ${play.exceptionOrNull()?.message}")
-            return false
-        }
-        val volume = PlayerStateHolder.state.value.volume
-        client.setVolume(volume)
-        PlayerStateHolder.update {
-            it.copy(status = PlayerStateHolder.Status.PLAYING, error = null)
-        }
-        updateNotification(station.name, "小爱音箱：${device.name}")
-        AppLog.i(TAG, "DLNA 播放已下发")
-
-        // 延迟轮询状态，发现异常时给出提示
-        launchStatusPolling(client, station.name)
-        return true
-    }
-
-    private fun launchStatusPolling(client: DlnaClient, stationName: String) {
+    private fun launchStatusPolling(deviceId: Long, client: DlnaClient, deviceName: String) {
         val mySession = sessionId
         scope.launch {
             repeat(3) { index ->
                 kotlinx.coroutines.delay(if (index == 0) 5000 else 15000)
-                if (mySession != sessionId || client !== dlnaClient) return@launch
-                if (PlayerStateHolder.state.value.mode != PlayerStateHolder.Mode.SPEAKER) return@launch
-                val state = client.getTransportState().getOrNull()
-                AppLog.d(TAG, "DLNA 状态=$state")
-                if (state == null) {
+                if (mySession != sessionId || dlnaClients[deviceId] !== client) return@launch
+                val transport = client.getTransportState().getOrNull()
+                AppLog.d(TAG, "DLNA 状态（$deviceName）=$transport")
+                if (transport == null) {
                     if (index == 0) {
-                        PlayerStateHolder.update { it.copy(error = "无法读取音箱播放状态，请确认音箱已开启 DLNA") }
+                        PlayerStateHolder.update {
+                            it.copy(error = "无法读取 ${deviceName} 播放状态，请确认音箱已开启 DLNA")
+                        }
                     }
-                } else if (state.contains("STOPPED") &&
+                } else if (transport.contains("STOPPED") &&
                     PlayerStateHolder.state.value.status == PlayerStateHolder.Status.PLAYING
                 ) {
-                    PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE, error = "音箱已停止播放") }
+                    PlayerStateHolder.update { it.copy(error = "${deviceName} 已停止播放") }
                     return@launch
                 }
             }
@@ -725,14 +833,10 @@ class PlaybackService : Service() {
     private fun pausePlayback() {
         val state = PlayerStateHolder.state.value
         if (state.status != PlayerStateHolder.Status.PLAYING && state.status != PlayerStateHolder.Status.BUFFERING) return
-        if (state.mode == PlayerStateHolder.Mode.MIPLAY) {
-            localPlayer?.pause()
-            miPlayEngine?.pause()
-        } else if (state.mode == PlayerStateHolder.Mode.LOCAL) {
-            localPlayer?.pause()
-        } else {
-            val client = dlnaClient
-            if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.pause() } }
+        localPlayer?.pause()
+        miPlayEngine?.pause()
+        dlnaClients.values.forEach { client ->
+            scope.launch(Dispatchers.IO) { runCatching { client.pause() } }
         }
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PAUSED) }
         updateNotification(state.stationName, "已暂停")
@@ -740,41 +844,29 @@ class PlaybackService : Service() {
 
     private fun resumePlayback() {
         val state = PlayerStateHolder.state.value
-        when (state.mode) {
-            PlayerStateHolder.Mode.LOCAL -> {
-                if (localPlayer == null) {
-                    // 引擎已被释放（如进程重建/播放结束），按原状态重新拉流
-                    if (state.stationId > 0) {
-                        startPlayback(state.stationId, null)
-                    }
-                    return
-                }
-                localPlayer?.play()
+        val hasLocal = localPlayer != null
+        val hasMiPlay = miPlayEngine != null
+        val hasDlna = dlnaClients.isNotEmpty()
+        if (!hasLocal && !hasMiPlay && !hasDlna) {
+            // 引擎已被释放（如进程重建/播放结束），按原输出重新拉流
+            if (state.stationId > 0) {
+                startPlayback(state.stationId, targetsFromState(state))
             }
-            PlayerStateHolder.Mode.SPEAKER -> {
-                val client = dlnaClient
-                if (client == null) {
-                    if (state.stationId > 0) {
-                        startPlayback(state.stationId, state.deviceId.takeIf { it > 0 })
-                    }
-                    return
-                }
-                scope.launch(Dispatchers.IO) { runCatching { client.play() } }
-            }
-            PlayerStateHolder.Mode.MIPLAY -> {
-                if (miPlayEngine == null) {
-                    if (state.stationId > 0) {
-                        startPlayback(state.stationId, state.deviceId.takeIf { it > 0 })
-                    }
-                    return
-                }
-                localPlayer?.play()
-                miPlayEngine?.resume()
-            }
+            return
+        }
+        localPlayer?.play()
+        miPlayEngine?.resume()
+        dlnaClients.values.forEach { client ->
+            scope.launch(Dispatchers.IO) { runCatching { client.play() } }
         }
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING, error = null) }
         updateNotification(state.stationName, "播放中")
     }
+
+    private fun targetsFromState(state: PlayerStateHolder.State): List<OutputTarget> =
+        state.outputs
+            .map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+            .ifEmpty { OutputTarget.single(state.deviceId.takeIf { it > 0 }) }
 
     private fun togglePlayback() {
         when (PlayerStateHolder.state.value.status) {
@@ -786,14 +878,12 @@ class PlaybackService : Service() {
 
     private fun applyVolume(volume: Int) {
         PlayerStateHolder.update { it.copy(volume = volume) }
-        if (PlayerStateHolder.state.value.mode == PlayerStateHolder.Mode.MIPLAY) {
-            miPlayEngine?.setVolume(volume)
-            localPlayer?.volume = 0f
-            return
+        // 纯妙播输出时本地解码器必须保持静音，避免手机与音箱重复出声
+        localPlayer?.volume = if (localOutputActive) volume / 100f else 0f
+        miPlayEngine?.setVolume(volume)
+        dlnaClients.values.forEach { client ->
+            scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
         }
-        localPlayer?.volume = volume / 100f
-        val client = dlnaClient
-        if (client != null) scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
     }
 
     private fun stopPlayback(notify: Boolean) {
@@ -819,6 +909,8 @@ class PlaybackService : Service() {
         releaseLocalPlayer()
         releaseDlna()
         relay.stop()
+        localOutputActive = false
+        activeOutputs = emptyList()
     }
 
     private fun releaseLocalPlayer() {
@@ -832,8 +924,16 @@ class PlaybackService : Service() {
     }
 
     private fun releaseDlna() {
-        val client = dlnaClient ?: return
-        dlnaClient = null
+        if (dlnaClients.isEmpty()) return
+        val clients = dlnaClients.values.toList()
+        dlnaClients.clear()
+        clients.forEach { client ->
+            scope.launch(Dispatchers.IO) { runCatching { client.stop() } }
+        }
+    }
+
+    private fun releaseDlna(deviceId: Long) {
+        val client = dlnaClients.remove(deviceId) ?: return
         scope.launch(Dispatchers.IO) { runCatching { client.stop() } }
     }
 

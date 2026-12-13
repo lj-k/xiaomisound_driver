@@ -1,11 +1,12 @@
 package com.radio.xiaomiapp.widget
 
 import android.content.Context
+import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.player.PlayerStateHolder
 
 /**
  * 小组件状态快照（跨进程/进程重建可用）
- * 版本：0.1.2
+ * 版本：0.3.0
  */
 object WidgetStateStore {
 
@@ -17,10 +18,14 @@ object WidgetStateStore {
         val deviceId: Long = -1,
         val deviceName: String = "",
         val status: String = "IDLE",
-        val volume: Int = 50
+        val volume: Int = 50,
+        val outputsSpec: String = ""
     )
 
     fun save(context: Context, state: PlayerStateHolder.State) {
+        val outputs = state.outputs.map {
+            OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels)
+        }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong("stationId", state.stationId)
             .putString("stationName", state.stationName)
@@ -28,6 +33,7 @@ object WidgetStateStore {
             .putString("deviceName", state.deviceName)
             .putString("status", state.status.name)
             .putInt("volume", state.volume)
+            .putString("outputsSpec", OutputTarget.encode(outputs))
             .apply()
     }
 
@@ -39,7 +45,8 @@ object WidgetStateStore {
             deviceId = prefs.getLong("deviceId", -1),
             deviceName = prefs.getString("deviceName", "").orEmpty(),
             status = prefs.getString("status", "IDLE").orEmpty(),
-            volume = prefs.getInt("volume", 50)
+            volume = prefs.getInt("volume", 50),
+            outputsSpec = prefs.getString("outputsSpec", "").orEmpty()
         )
     }
 

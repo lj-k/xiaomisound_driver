@@ -9,10 +9,12 @@ import com.radio.xiaomiapp.casting.CastDevice
 import com.radio.xiaomiapp.casting.CastDiscovery
 import com.radio.xiaomiapp.casting.SystemMiPlayController
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.core.program.ProgramGuideFetcher
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
+import com.radio.xiaomiapp.player.PlaybackOutputPrefs
 import com.radio.xiaomiapp.player.PlaybackService
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +34,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.1.7
+ * 版本：0.3.0
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -148,18 +150,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         guideRefreshJob = null
     }
 
+    fun play(station: RadioStation, outputs: List<OutputTarget>) {
+        PlaybackService.play(getApplication(), station.id, outputs)
+    }
+
     fun play(station: RadioStation, deviceId: Long?) {
-        PlaybackService.play(getApplication(), station.id, deviceId)
+        play(station, OutputTarget.single(deviceId))
+    }
+
+    fun replay(stationId: Long, outputs: List<OutputTarget>, volume: Int) {
+        PlaybackService.play(getApplication(), stationId, outputs, volume)
     }
 
     fun replay(stationId: Long, deviceId: Long?, volume: Int) {
-        PlaybackService.play(getApplication(), stationId, deviceId, volume)
+        replay(stationId, OutputTarget.single(deviceId), volume)
     }
 
     fun playWithDefaultDevice(station: RadioStation) {
         viewModelScope.launch {
             val device = withContext(Dispatchers.IO) { speakerRepository.getDefault() }
-            PlaybackService.play(getApplication(), station.id, device?.id)
+            PlaybackService.play(getApplication(), station.id, OutputTarget.single(device?.id))
         }
     }
 
@@ -172,15 +182,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackService.setVolume(getApplication(), volume)
     }
 
-    fun switchDevice(device: SpeakerDevice?) {
-        val current = PlayerStateHolder.state.value
-        if (current.stationId <= 0) {
-            _message.value = "请先选择电台"
+    /** 应用多输出设备（含声道）；播放中会立即按新矩阵重启当前电台 */
+    fun applyOutputs(outputs: List<OutputTarget>) {
+        if (outputs.isEmpty()) {
+            _message.value = "请至少选择一个输出设备"
             return
         }
-        // 记住用户明确选择（含“手机本地”），后续点台沿用
-        com.radio.xiaomiapp.player.PlaybackOutputPrefs.setDeviceId(getApplication(), device?.id)
-        PlaybackService.play(getApplication(), current.stationId, device?.id, current.volume)
+        PlaybackOutputPrefs.setOutputs(getApplication(), outputs)
+        val current = PlayerStateHolder.state.value
+        if (current.stationId > 0 &&
+            current.status != PlayerStateHolder.Status.IDLE &&
+            current.status != PlayerStateHolder.Status.ERROR
+        ) {
+            PlaybackService.play(getApplication(), current.stationId, outputs, current.volume)
+            _message.value = "已切换 ${outputs.size} 个输出设备"
+        } else {
+            _message.value = "已选择 ${outputs.size} 个输出设备"
+        }
     }
 
     fun setDefaultDevice(device: SpeakerDevice) {

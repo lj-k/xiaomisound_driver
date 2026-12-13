@@ -15,18 +15,16 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
-import com.radio.xiaomiapp.casting.CastDevice
-import com.radio.xiaomiapp.casting.CastProtocol
-import com.radio.xiaomiapp.casting.CastRoute
-import com.radio.xiaomiapp.casting.CastRouter
 import com.radio.xiaomiapp.casting.SystemMiPlayController
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.PlayerViewModel
 import com.radio.xiaomiapp.ui.devices.DevicesActivity
+import com.radio.xiaomiapp.ui.widgets.OutputPicker
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -35,7 +33,7 @@ import java.util.Locale
 /**
  * 播放器页：播放控制、设备切换、电台介绍与在线节目单
  * 0.2.0：介绍只展示真实背景，不再用标签拼接的通用文案兜底。
- * 版本：0.2.0
+ * 版本：0.3.0
  */
 class PlayerFragment : Fragment() {
 
@@ -91,7 +89,7 @@ class PlayerFragment : Fragment() {
         binding.tvError.setOnClickListener {
             val state = PlayerStateHolder.state.value
             if (state.stationId > 0) {
-                viewModel.replay(state.stationId, state.deviceId.takeIf { it > 0 }, state.volume)
+                viewModel.replay(state.stationId, state.outputTargets(), state.volume)
             }
         }
     }
@@ -103,9 +101,8 @@ class PlayerFragment : Fragment() {
             PlayerStateHolder.Status.PAUSED -> viewModel.resume()
             else -> {
                 if (state.stationId > 0) {
-                    val deviceId = state.deviceId.takeIf { it > 0 }
                     Toast.makeText(requireContext(), "正在重新播放…", Toast.LENGTH_SHORT).show()
-                    viewModel.replay(state.stationId, deviceId, state.volume)
+                    viewModel.replay(state.stationId, state.outputTargets(), state.volume)
                 } else {
                     (activity as? MainActivity)?.beginPickForPlayer()
                 }
@@ -121,9 +118,13 @@ class PlayerFragment : Fragment() {
         }
         (activity as? MainActivity)?.openScheduleEditor(
             state.stationId,
-            state.deviceId.takeIf { it > 0 }
+            OutputTarget.encode(state.outputTargets())
         )
     }
+
+    private fun PlayerStateHolder.State.outputTargets(): List<OutputTarget> =
+        outputs.map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+            .ifEmpty { OutputTarget.single(deviceId.takeIf { it > 0 }) }
 
     private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
@@ -134,11 +135,11 @@ class PlayerFragment : Fragment() {
                 launch {
                     viewModel.devices.collect { devices ->
                         val state = PlayerStateHolder.state.value
-                        if (state.deviceId <= 0) {
+                        if (state.outputs.isEmpty()) {
                             binding.tvDeviceHint.text = if (devices.isEmpty()) {
                                 getString(R.string.devices_empty).substringBefore('\n')
                             } else {
-                                "${devices.size} 台已保存设备，点击切换"
+                                "${devices.size} 台已保存设备，点击选择输出"
                             }
                         }
                     }
@@ -190,9 +191,16 @@ class PlayerFragment : Fragment() {
         binding.btnPlayPause.text = if (playing) getString(R.string.player_pause) else getString(R.string.player_play)
         binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
 
-        binding.tvDeviceName.text = if (state.deviceId > 0) state.deviceName else getString(R.string.player_device_local)
-        binding.tvDeviceHint.text = if (state.deviceId > 0) {
-            getString(R.string.player_mode_speaker)
+        val outputNames = state.outputs.joinToString(" + ") { it.deviceName }
+        binding.tvDeviceName.text = when {
+            state.outputs.size > 1 -> "$outputNames（${state.outputs.size} 个输出）"
+            state.outputs.size == 1 -> outputNames
+            else -> getString(R.string.player_device_local)
+        }
+        binding.tvDeviceHint.text = if (state.outputs.isNotEmpty()) {
+            state.outputs.joinToString(" · ") { output ->
+                "${output.deviceName} ${output.channels.label}"
+            }
         } else {
             getString(R.string.player_select_device)
         }
@@ -278,53 +286,27 @@ class PlayerFragment : Fragment() {
     }
 
     private fun showDeviceSelector() {
-        val devices = viewModel.devices.value
-        val names = mutableListOf<String>()
-        names += getString(R.string.player_device_local)
-        names += devices.map { it.name }
-        names += "系统小米妙播"
-        names += "蓝牙输出"
-        names += getString(R.string.devices_title) + " / 扫描"
-
+        val actions = arrayOf(
+            "选择输出设备（可多选）",
+            "系统小米妙播",
+            "蓝牙输出",
+            getString(R.string.devices_title) + " / 扫描"
+        )
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.player_select_device)
-            .setItems(names.toTypedArray()) { _, which ->
-                when {
-                    which == 0 -> viewModel.switchDevice(null)
-                    which == devices.size + 3 -> startActivity(
-                        android.content.Intent(requireContext(), DevicesActivity::class.java)
-                    )
-                    which == devices.size + 1 -> openMiPlayOrHint()
-                    which == devices.size + 2 -> openBluetoothOrHint()
-                    else -> {
-                        val device = devices[which - 1]
-                        val protocol = when {
-                            device.supportsMiPlay -> CastProtocol.MIPLAY
-                            device.canCast -> CastProtocol.DLNA
-                            device.capabilities?.contains("airplay", true) == true ->
-                                CastProtocol.AIRPLAY
-                            else -> CastProtocol.MIIO
-                        }
-                        val route = CastRouter.route(
-                            CastDevice(
-                                id = "saved:${device.id}",
-                                name = device.name,
-                                protocol = protocol,
-                                host = device.ipAddress,
-                                controlUrl = device.dlnaControlUrl,
-                                canPlay = device.canCast
-                            )
-                        )
-                        if (route is CastRoute.Unsupported) {
-                            AppLog.w(
-                                "PlayerFragment",
-                                "设备 ${device.name}(${device.ipAddress}) 不可投播: ${route.reason}"
-                            )
-                            Toast.makeText(requireContext(), route.reason, Toast.LENGTH_LONG).show()
-                            return@setItems
-                        }
-                        viewModel.switchDevice(device)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> {
+                        val state = PlayerStateHolder.state.value
+                        OutputPicker.show(
+                            requireContext(),
+                            viewModel.devices.value,
+                            state.outputTargets()
+                        ) { outputs -> viewModel.applyOutputs(outputs) }
                     }
+                    1 -> openMiPlayOrHint()
+                    2 -> openBluetoothOrHint()
+                    else -> startActivity(Intent(requireContext(), DevicesActivity::class.java))
                 }
             }
             .setNegativeButton(R.string.common_cancel, null)
