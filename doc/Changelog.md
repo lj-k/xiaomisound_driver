@@ -25,6 +25,13 @@
 - DLNA 输出仍转发原始压缩流，无法在服务端拆分声道；声道选择仅对本地与小米妙播生效，DLNA 按原始立体声播放
 - 多设备矩阵播放与多声道路由未在真机验证（当前环境无 Android 设备）
 
+### 构建
+- versionCode=300 / versionName=0.3.0
+- JVM 单测：91 项全部通过（0 失败/0 跳过）
+- Release APK：3,874,453 字节（约 3.69MB），SHA256 `bb885ee5076d544ae6fac97b6701f0c92a57679bbcbed2157b097e0564220e2f`
+- 签名：RSA 2048，CN=XiaomiSoundDriver，证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`，与 0.1.0~0.2.0 一致
+- `apksigner` 验证通过，`zipalign -c 4` 通过；versionCode=300、versionName=0.3.0、targetSdk=36、minSdk=24
+
 
 ## 0.2.0 (2026-12-12)
 
