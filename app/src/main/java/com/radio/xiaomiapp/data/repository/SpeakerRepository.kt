@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * 音箱仓库
- * 版本：0.1.2
+ * 版本：0.3.1
  */
 class SpeakerRepository(private val dao: SpeakerDeviceDao) {
 
@@ -82,6 +82,10 @@ class SpeakerRepository(private val dao: SpeakerDeviceDao) {
     suspend fun setDefault(device: SpeakerDevice) {
         dao.clearDefault()
         dao.setDefault(device.id)
+    }
+
+    suspend fun updateNote(device: SpeakerDevice, note: String?) {
+        dao.update(device.copy(note = note?.trim()?.ifBlank { null }))
     }
 
     suspend fun markOnline(device: SpeakerDevice, online: Boolean) {

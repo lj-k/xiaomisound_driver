@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 /**
  * 定时任务新增/编辑
  * 0.3.0：支持多输出设备与每设备声道选择。
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 class ScheduleEditorSheet : DialogFragment() {
 
@@ -255,7 +255,9 @@ class ScheduleEditorSheet : DialogFragment() {
         outputs = when {
             argOutputs.isNotEmpty() -> argOutputs
             state.stationId == stationId && state.outputs.isNotEmpty() ->
-                state.outputs.map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+                state.outputs.map {
+                    OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
+                }
             state.stationId == stationId && state.deviceId > 0 -> OutputTarget.single(state.deviceId)
             else -> emptyList()
         }
@@ -408,7 +410,7 @@ class ScheduleEditorSheet : DialogFragment() {
         } else {
             outputs.map { target ->
                 target.deviceId?.let { deviceMap[it]?.name ?: "设备#$it" }
-                    ?: getString(R.string.schedule_local)
+                    ?: target.localRoute.label
             }
         }
         binding.btnDevice.text = "${getString(R.string.schedule_device)}：${names.joinToString(" + ")}"

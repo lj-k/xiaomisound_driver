@@ -25,8 +25,8 @@ import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.ActivityMainBinding
 import com.radio.xiaomiapp.player.PlaybackService
-import com.radio.xiaomiapp.ui.devices.DevicesActivity
 import com.radio.xiaomiapp.ui.logs.LogsActivity
+import com.radio.xiaomiapp.ui.output.OutputFragment
 import com.radio.xiaomiapp.ui.player.PlayerFragment
 import com.radio.xiaomiapp.ui.schedule.ScheduleFragment
 import com.radio.xiaomiapp.ui.sources.SourcesFragment
@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 主界面：单 Activity + 三个标签页
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 class MainActivity : AppCompatActivity() {
 
@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         private const val TAG_SOURCES = "tab_sources"
         private const val TAG_PLAYER = "tab_player"
         private const val TAG_SCHEDULE = "tab_schedule"
+        private const val TAG_OUTPUT = "tab_output"
         private const val MENU_CANCEL_PICK = 99001
         private const val REQ_NOTIFICATION = 1001
 
@@ -58,7 +59,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_DISCOVERY = 1002
     }
 
-    enum class Tab { SOURCES, PLAYER, SCHEDULE }
+    enum class Tab { SOURCES, PLAYER, SCHEDULE, OUTPUT }
 
     private lateinit var binding: ActivityMainBinding
     private var activeTab = Tab.SOURCES
@@ -200,12 +201,15 @@ class MainActivity : AppCompatActivity() {
             val sources = SourcesFragment()
             val player = PlayerFragment()
             val schedule = ScheduleFragment()
+            val output = OutputFragment()
             fm.beginTransaction()
                 .add(R.id.fragment_container, sources, TAG_SOURCES)
                 .add(R.id.fragment_container, player, TAG_PLAYER)
                 .add(R.id.fragment_container, schedule, TAG_SCHEDULE)
+                .add(R.id.fragment_container, output, TAG_OUTPUT)
                 .hide(player)
                 .hide(schedule)
+                .hide(output)
                 .commitNow()
         }
     }
@@ -216,6 +220,7 @@ class MainActivity : AppCompatActivity() {
                 R.id.nav_sources -> Tab.SOURCES
                 R.id.nav_player -> Tab.PLAYER
                 R.id.nav_schedule -> Tab.SCHEDULE
+                R.id.nav_output -> Tab.OUTPUT
                 else -> return@setOnItemSelectedListener false
             }
             if (pickMode && tab != Tab.SOURCES) {
@@ -235,11 +240,12 @@ class MainActivity : AppCompatActivity() {
         }
         activeTab = tab
         val fm = supportFragmentManager
-        val tags = listOf(TAG_SOURCES, TAG_PLAYER, TAG_SCHEDULE)
+        val tags = listOf(TAG_SOURCES, TAG_PLAYER, TAG_SCHEDULE, TAG_OUTPUT)
         val targetTag = when (tab) {
             Tab.SOURCES -> TAG_SOURCES
             Tab.PLAYER -> TAG_PLAYER
             Tab.SCHEDULE -> TAG_SCHEDULE
+            Tab.OUTPUT -> TAG_OUTPUT
         }
         fm.beginTransaction().apply {
             tags.forEach { tag ->
@@ -252,6 +258,7 @@ class MainActivity : AppCompatActivity() {
                 Tab.SOURCES -> R.id.nav_sources
                 Tab.PLAYER -> R.id.nav_player
                 Tab.SCHEDULE -> R.id.nav_schedule
+                Tab.OUTPUT -> R.id.nav_output
             }
         ).isChecked = true
         updateTitle(tab)
@@ -269,6 +276,7 @@ class MainActivity : AppCompatActivity() {
             Tab.SOURCES -> getString(R.string.sources_title)
             Tab.PLAYER -> getString(R.string.player_title)
             Tab.SCHEDULE -> getString(R.string.schedule_title)
+            Tab.OUTPUT -> getString(R.string.output_title)
         }
     }
 
@@ -280,7 +288,7 @@ class MainActivity : AppCompatActivity() {
         when (activeTab) {
             Tab.SOURCES -> menuInflater.inflate(R.menu.menu_sources, menu)
             Tab.SCHEDULE -> menuInflater.inflate(R.menu.menu_schedule, menu)
-            Tab.PLAYER -> Unit
+            Tab.PLAYER, Tab.OUTPUT -> Unit
         }
         if (pickMode) {
             menu.clear()
@@ -294,10 +302,6 @@ class MainActivity : AppCompatActivity() {
         return when (item.itemId) {
             MENU_CANCEL_PICK -> {
                 cancelPick()
-                true
-            }
-            R.id.action_devices -> {
-                startActivity(Intent(this, DevicesActivity::class.java))
                 true
             }
             R.id.action_logs -> {
@@ -364,7 +368,8 @@ class MainActivity : AppCompatActivity() {
             return state.outputs.map {
                 com.radio.xiaomiapp.core.model.OutputTarget(
                     it.deviceId.takeIf { id -> id > 0 },
-                    it.channels
+                    it.channels,
+                    it.localRoute
                 )
             }
         }
@@ -386,6 +391,7 @@ class MainActivity : AppCompatActivity() {
         binding.bottomNavigation.menu.findItem(R.id.nav_sources).isEnabled = false
         binding.bottomNavigation.menu.findItem(R.id.nav_player).isEnabled = false
         binding.bottomNavigation.menu.findItem(R.id.nav_schedule).isEnabled = false
+        binding.bottomNavigation.menu.findItem(R.id.nav_output).isEnabled = false
         sourcesFragment().setPickMode(true)
         invalidateOptionsMenu()
         supportActionBar?.title = getString(R.string.player_pick_title)
@@ -413,7 +419,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearPick() {
         pickMode = false
-        listOf(R.id.nav_sources, R.id.nav_player, R.id.nav_schedule).forEach {
+        listOf(R.id.nav_sources, R.id.nav_player, R.id.nav_schedule, R.id.nav_output).forEach {
             binding.bottomNavigation.menu.findItem(it).isEnabled = true
         }
         sourcesFragment().setPickMode(false)
@@ -435,6 +441,11 @@ class MainActivity : AppCompatActivity() {
     fun openScheduleEditor(stationId: Long?, outputsSpec: String?) {
         showTab(Tab.SCHEDULE)
         scheduleFragment().openEditor(stationId, outputsSpec)
+    }
+
+    /** 所有输出选择/扫描/设备管理集中到“输出”标签页 */
+    fun openOutputTab() {
+        showTab(Tab.OUTPUT)
     }
 
     fun showMessage(message: String) {

@@ -5,6 +5,7 @@
     <string name="nav_sources">音频源</string>
     <string name="nav_player">播放器</string>
     <string name="nav_schedule">定时</string>
+    <string name="nav_output">输出</string>
 
     <!-- 通用 -->
     <string name="common_ok">好的</string>
@@ -133,6 +134,28 @@
     <string name="devices_offline">离线</string>
     <string name="devices_no_dlna">该设备缺少可用的投放方式（DLNA 或小米妙播），无法在音箱播放</string>
     <string name="devices_saved">已保存：%1$s</string>
+
+    <!-- 输出页 -->
+    <string name="output_title">输出</string>
+    <string name="output_scan">扫描设备</string>
+    <string name="output_scanning">正在扫描…</string>
+    <string name="output_scan_hint">SSDP / mDNS / 妙播 / 蓝牙并行扫描</string>
+    <string name="output_empty">还没有可选输出\n点击“扫描设备”发现局域网音箱，或手动添加</string>
+    <string name="output_selected_fmt">当前矩阵：%1$d 个输出</string>
+    <string name="output_section_local">本机（扩音器和听筒）</string>
+    <string name="output_section_xiaomi">小米音箱</string>
+    <string name="output_section_dlna">DLNA 设备</string>
+    <string name="output_section_bluetooth">蓝牙设备</string>
+    <string name="output_section_other">其他设备</string>
+    <string name="output_unsaved">扫描发现，未保存</string>
+    <string name="output_save_device">保存设备</string>
+    <string name="output_edit_note">编辑备注</string>
+    <string name="output_note">备注</string>
+    <string name="output_properties">设备属性</string>
+    <string name="output_bluetooth_hint">使用系统已连接的蓝牙音频设备；请在系统蓝牙设置中配对</string>
+    <string name="output_system_miplay">系统小米妙播</string>
+    <string name="output_no_devices_hint">未保存音箱；可先扫描局域网</string>
+    <string name="output_current">当前输出</string>
 
     <!-- 定时 -->
     <string name="schedule_title">定时</string>

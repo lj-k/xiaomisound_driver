@@ -1,6 +1,7 @@
 package com.radio.xiaomiapp.player
 
 import com.radio.xiaomiapp.core.model.ChannelMode
+import com.radio.xiaomiapp.core.model.LocalRoute
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * 播放状态持有者：Service 写入，UI/小组件读取
  * 0.3.0：增加多输出设备状态，支持矩阵播放。
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 object PlayerStateHolder {
 
@@ -21,7 +22,8 @@ object PlayerStateHolder {
         val deviceId: Long,
         val deviceName: String,
         val mode: Mode,
-        val channels: ChannelMode = ChannelMode.STEREO
+        val channels: ChannelMode = ChannelMode.STEREO,
+        val localRoute: LocalRoute = LocalRoute.SPEAKER
     )
 
     data class State(

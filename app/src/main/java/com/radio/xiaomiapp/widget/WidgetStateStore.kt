@@ -6,7 +6,7 @@ import com.radio.xiaomiapp.player.PlayerStateHolder
 
 /**
  * 小组件状态快照（跨进程/进程重建可用）
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 object WidgetStateStore {
 
@@ -24,7 +24,7 @@ object WidgetStateStore {
 
     fun save(context: Context, state: PlayerStateHolder.State) {
         val outputs = state.outputs.map {
-            OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels)
+            OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong("stationId", state.stationId)

@@ -11,23 +11,27 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.core.model.ChannelMode
+import com.radio.xiaomiapp.core.model.LocalRoute
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 
 /**
- * 多输出设备选择：可勾选多个设备，并为妙播/本地设备选择声道。
+ * 多输出设备选择：可勾选多个设备，并为本机/妙播设备选择声道。
  * DLNA 设备按原始立体声播放，声道下拉禁用。
- * 版本：0.01
+ * 版本：0.3.1
  */
 object OutputPicker {
 
     private data class Row(
         val device: SpeakerDevice?,
+        val localRoute: LocalRoute?,
         val check: CheckBox,
         val channel: Spinner,
         val modes: List<ChannelMode>,
         val supported: Boolean
-    )
+    ) {
+        fun key(): Any = device?.id ?: localRoute ?: LocalRoute.SPEAKER
+    }
 
     fun show(
         context: Context,
@@ -43,11 +47,11 @@ object OutputPicker {
             setPadding(dp(20), dp(8), dp(20), dp(4))
         }
         val scroll = ScrollView(context).apply { addView(container) }
-        val initialMap = initial.associateBy { it.deviceId }
+        val initialMap = initial.associateBy { it.key() }
         val rows = mutableListOf<Row>()
 
-        fun addRow(device: SpeakerDevice?) {
-            val id = device?.id
+        fun addRow(device: SpeakerDevice?, localRoute: LocalRoute?) {
+            val key = device?.id ?: localRoute ?: LocalRoute.SPEAKER
             val supported = device == null || device.supportsMiPlay || device.canCast
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -55,8 +59,12 @@ object OutputPicker {
                 setPadding(0, dp(6), 0, dp(6))
             }
             val check = CheckBox(context).apply {
-                text = device?.name ?: "手机本地"
-                isChecked = if (initial.isEmpty()) device == null else initialMap.containsKey(id)
+                text = device?.name ?: (localRoute ?: LocalRoute.SPEAKER).label
+                isChecked = if (initial.isEmpty()) {
+                    device == null && localRoute == LocalRoute.SPEAKER
+                } else {
+                    initialMap.containsKey(key)
+                }
                 isEnabled = supported
             }
             val modes = if (device == null) {
@@ -80,7 +88,7 @@ object OutputPicker {
                     )
                 }
                 isEnabled = supported && (device == null || device.supportsMiPlay) && check.isChecked
-                val selected = initialMap[id]?.channels?.takeIf { it in modes } ?: ChannelMode.STEREO
+                val selected = initialMap[key]?.channels?.takeIf { it in modes } ?: ChannelMode.STEREO
                 setSelection(modes.indexOf(selected).coerceAtLeast(0), false)
             }
             check.setOnCheckedChangeListener { _, checked ->
@@ -93,14 +101,16 @@ object OutputPicker {
             )
             row.addView(channel)
             container.addView(row)
-            rows += Row(device, check, channel, modes, supported)
+            rows += Row(device, localRoute, check, channel, modes, supported)
         }
 
-        addRow(null)
-        devices.forEach { addRow(it) }
+        addRow(null, LocalRoute.SPEAKER)
+        addRow(null, LocalRoute.EARPIECE)
+        addRow(null, LocalRoute.BLUETOOTH)
+        devices.forEach { addRow(it, null) }
         if (devices.isEmpty()) {
             container.addView(TextView(context).apply {
-                text = "未保存音箱；可先到“设备管理”扫描"
+                text = "未保存音箱；可到“输出”页扫描"
                 textSize = 12f
                 setPadding(0, dp(8), 0, 0)
             })
@@ -120,8 +130,8 @@ object OutputPicker {
                     } else {
                         ChannelMode.STEREO
                     }
-                    OutputTarget(row.device?.id, mode)
-                }.distinctBy { it.deviceId }
+                    OutputTarget(row.device?.id, mode, row.localRoute ?: LocalRoute.SPEAKER)
+                }.distinctBy { it.key() }
                 if (selected.isEmpty()) {
                     Toast.makeText(context, "请至少选择一个输出设备", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener

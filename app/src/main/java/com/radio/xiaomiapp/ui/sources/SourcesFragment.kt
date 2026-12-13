@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 /**
  * 音频源列表页
  * 0.1.8：风格下拉项带半高小字备注，备注来自近义词库。
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 class SourcesFragment : Fragment() {
 
@@ -523,7 +523,13 @@ class SourcesFragment : Fragment() {
             return
         }
         val targets = state.outputs
-            .map { com.radio.xiaomiapp.core.model.OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+            .map {
+                com.radio.xiaomiapp.core.model.OutputTarget(
+                    it.deviceId.takeIf { id -> id > 0 },
+                    it.channels,
+                    it.localRoute
+                )
+            }
             .ifEmpty { com.radio.xiaomiapp.core.model.OutputTarget.single(state.deviceId.takeIf { it > 0 }) }
         (activity as? MainActivity)?.openScheduleEditor(
             station.id,

@@ -64,11 +64,6 @@
         </activity>
 
         <activity
-            android:name=".ui.devices.DevicesActivity"
-            android:exported="false"
-            android:theme="@style/Theme.XiaomiRadio" />
-
-        <activity
             android:name=".ui.logs.LogsActivity"
             android:exported="false"
             android:theme="@style/Theme.XiaomiRadio" />

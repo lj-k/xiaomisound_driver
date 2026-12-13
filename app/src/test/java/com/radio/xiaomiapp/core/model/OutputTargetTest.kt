@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * 多输出设备序列化与声道解析。
- * 版本：0.01
+ * 版本：0.02
  */
 class OutputTargetTest {
 
@@ -49,6 +49,23 @@ class OutputTargetTest {
         assertTrue(OutputTarget.decode(null).isEmpty())
         assertTrue(OutputTarget.decode("").isEmpty())
         assertTrue(OutputTarget.decode(" ; ").isEmpty())
+    }
+
+    @Test
+    fun localRoutes_useDistinctIds() {
+        val targets = listOf(
+            OutputTarget(null, ChannelMode.STEREO, LocalRoute.SPEAKER),
+            OutputTarget(null, ChannelMode.LEFT, LocalRoute.EARPIECE),
+            OutputTarget(null, ChannelMode.RIGHT, LocalRoute.BLUETOOTH)
+        )
+        val spec = OutputTarget.encode(targets)
+        assertTrue(spec.contains("-1:"))
+        assertTrue(spec.contains("-2:"))
+        assertTrue(spec.contains("-3:"))
+        val decoded = OutputTarget.decode(spec)
+        assertEquals(3, decoded.size)
+        assertEquals(LocalRoute.EARPIECE, decoded[1].localRoute)
+        assertEquals(LocalRoute.BLUETOOTH, decoded[2].localRoute)
     }
 
     @Test

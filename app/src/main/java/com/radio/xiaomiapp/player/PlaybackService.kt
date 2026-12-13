@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -30,6 +31,7 @@ import com.radio.xiaomiapp.casting.MiPlayPcmSink
 import com.radio.xiaomiapp.casting.MiPlayRenderersFactory
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.ChannelMode
+import com.radio.xiaomiapp.core.model.LocalRoute
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
@@ -48,7 +50,7 @@ import kotlinx.coroutines.withContext
 /**
  * 播放前台服务：本地 ExoPlayer、DLNA 与小米妙播的矩阵播放。
  * 0.3.0：支持同时选择多个输出设备；小米妙播与本地可按声道路由。
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 class PlaybackService : Service() {
 
@@ -80,7 +82,7 @@ class PlaybackService : Service() {
             volume: Int? = null,
             useTimeshift: Boolean = false
         ): Boolean {
-            val normalized = outputs.distinctBy { it.deviceId }.take(OutputTarget.MAX_OUTPUTS)
+            val normalized = outputs.distinctBy { it.key() }.take(OutputTarget.MAX_OUTPUTS)
                 .ifEmpty { OutputTarget.single(null) }
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_PLAY
@@ -439,7 +441,7 @@ class PlaybackService : Service() {
             timeshiftStationId == stationId
         if (!canUseTimeshift) stopTimeshift()
 
-        val targets = requestedOutputs.distinctBy { it.deviceId }
+        val targets = requestedOutputs.distinctBy { it.key() }
             .take(OutputTarget.MAX_OUTPUTS)
             .ifEmpty { OutputTarget.single(null) }
 
@@ -556,6 +558,7 @@ class PlaybackService : Service() {
                         sink = sink,
                         localChannels = localTarget?.channels,
                         localSelected = localTarget != null,
+                        localRoute = localTarget?.localRoute ?: LocalRoute.SPEAKER,
                         volume = volume
                     )
                     localPlayer = player
@@ -564,9 +567,10 @@ class PlaybackService : Service() {
                     if (localTarget != null) {
                         started += PlayerStateHolder.OutputState(
                             -1L,
-                            "手机本地",
+                            localTarget.localRoute.label,
                             PlayerStateHolder.Mode.LOCAL,
-                            localTarget.channels
+                            localTarget.channels,
+                            localTarget.localRoute
                         )
                     }
                     if (miPlayOutputs.isNotEmpty()) {
@@ -604,9 +608,10 @@ class PlaybackService : Service() {
                                 localOutputActive = true
                                 started += PlayerStateHolder.OutputState(
                                     -1L,
-                                    "手机本地",
+                                    LocalRoute.SPEAKER.label,
                                     PlayerStateHolder.Mode.LOCAL,
-                                    ChannelMode.STEREO
+                                    ChannelMode.STEREO,
+                                    LocalRoute.SPEAKER
                                 )
                             }
                         }
@@ -658,8 +663,10 @@ class PlaybackService : Service() {
         sink: MiPlayPcmSink?,
         localChannels: ChannelMode?,
         localSelected: Boolean,
+        localRoute: LocalRoute,
         volume: Int
     ): ExoPlayer {
+        applyLocalRoute(localRoute)
         val attributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -747,6 +754,7 @@ class PlaybackService : Service() {
         relay.stop()
         withContext(Dispatchers.Main.immediate) {
             releaseLocalPlayer()
+            applyLocalRoute(LocalRoute.SPEAKER)
             val attributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -795,10 +803,16 @@ class PlaybackService : Service() {
             PlayerStateHolder.update {
                 it.copy(
                     mode = PlayerStateHolder.Mode.LOCAL,
-                    deviceName = "手机本地",
+                    deviceName = LocalRoute.SPEAKER.label,
                     deviceId = -1,
                     outputs = listOf(
-                        PlayerStateHolder.OutputState(-1L, "手机本地", PlayerStateHolder.Mode.LOCAL)
+                        PlayerStateHolder.OutputState(
+                            -1L,
+                            LocalRoute.SPEAKER.label,
+                            PlayerStateHolder.Mode.LOCAL,
+                            ChannelMode.STEREO,
+                            LocalRoute.SPEAKER
+                        )
                     ),
                     status = PlayerStateHolder.Status.BUFFERING
                 )
@@ -865,8 +879,39 @@ class PlaybackService : Service() {
 
     private fun targetsFromState(state: PlayerStateHolder.State): List<OutputTarget> =
         state.outputs
-            .map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+            .map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute) }
             .ifEmpty { OutputTarget.single(state.deviceId.takeIf { it > 0 }) }
+
+    /** 手机本机音频路由：扬声器 / 听筒 / 蓝牙（系统已连接设备） */
+    @Suppress("DEPRECATION")
+    private fun applyLocalRoute(route: LocalRoute) {
+        runCatching {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            when (route) {
+                LocalRoute.SPEAKER -> {
+                    audio.mode = AudioManager.MODE_NORMAL
+                    audio.isSpeakerphoneOn = true
+                }
+                LocalRoute.EARPIECE -> {
+                    audio.mode = AudioManager.MODE_IN_COMMUNICATION
+                    audio.isSpeakerphoneOn = false
+                }
+                LocalRoute.BLUETOOTH -> {
+                    audio.mode = AudioManager.MODE_NORMAL
+                    audio.isSpeakerphoneOn = false
+                }
+            }
+        }.onFailure { AppLog.w(TAG, "设置本机音频路由失败：${it.message}") }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resetLocalRoute() {
+        runCatching {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.mode = AudioManager.MODE_NORMAL
+            audio.isSpeakerphoneOn = false
+        }
+    }
 
     private fun togglePlayback() {
         when (PlayerStateHolder.state.value.status) {
@@ -878,6 +923,7 @@ class PlaybackService : Service() {
 
     private fun applyVolume(volume: Int) {
         PlayerStateHolder.update { it.copy(volume = volume) }
+        PlaybackSessionStore.save(this, PlayerStateHolder.state.value)
         // 纯妙播输出时本地解码器必须保持静音，避免手机与音箱重复出声
         localPlayer?.volume = if (localOutputActive) volume / 100f else 0f
         miPlayEngine?.setVolume(volume)
@@ -893,6 +939,7 @@ class PlaybackService : Service() {
         stopEngines()
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE, error = null) }
         syncMediaSession()
+        PlaybackSessionStore.save(this, PlayerStateHolder.state.value)
         com.radio.xiaomiapp.widget.WidgetStateStore.save(this, PlayerStateHolder.state.value)
         RadioWidgetProvider.updateAll(this)
         if (notify) {
@@ -909,6 +956,7 @@ class PlaybackService : Service() {
         releaseLocalPlayer()
         releaseDlna()
         relay.stop()
+        resetLocalRoute()
         localOutputActive = false
         activeOutputs = emptyList()
     }
@@ -995,6 +1043,7 @@ class PlaybackService : Service() {
         if (!foregroundStarted) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(title, text))
+        PlaybackSessionStore.save(this, PlayerStateHolder.state.value)
         com.radio.xiaomiapp.widget.WidgetStateStore.save(this, PlayerStateHolder.state.value)
         RadioWidgetProvider.updateAll(this)
     }

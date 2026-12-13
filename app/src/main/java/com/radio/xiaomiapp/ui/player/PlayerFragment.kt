@@ -13,9 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radio.xiaomiapp.R
-import com.radio.xiaomiapp.casting.SystemMiPlayController
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
@@ -23,8 +21,6 @@ import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.PlayerViewModel
-import com.radio.xiaomiapp.ui.devices.DevicesActivity
-import com.radio.xiaomiapp.ui.widgets.OutputPicker
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,7 +29,7 @@ import java.util.Locale
 /**
  * 播放器页：播放控制、设备切换、电台介绍与在线节目单
  * 0.2.0：介绍只展示真实背景，不再用标签拼接的通用文案兜底。
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 class PlayerFragment : Fragment() {
 
@@ -123,7 +119,7 @@ class PlayerFragment : Fragment() {
     }
 
     private fun PlayerStateHolder.State.outputTargets(): List<OutputTarget> =
-        outputs.map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels) }
+        outputs.map { OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute) }
             .ifEmpty { OutputTarget.single(deviceId.takeIf { it > 0 }) }
 
     private fun observe() {
@@ -286,81 +282,8 @@ class PlayerFragment : Fragment() {
     }
 
     private fun showDeviceSelector() {
-        val actions = arrayOf(
-            "选择输出设备（可多选）",
-            "系统小米妙播",
-            "蓝牙输出",
-            getString(R.string.devices_title) + " / 扫描"
-        )
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.player_select_device)
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0 -> {
-                        val state = PlayerStateHolder.state.value
-                        OutputPicker.show(
-                            requireContext(),
-                            viewModel.devices.value,
-                            state.outputTargets()
-                        ) { outputs -> viewModel.applyOutputs(outputs) }
-                    }
-                    1 -> openMiPlayOrHint()
-                    2 -> openBluetoothOrHint()
-                    else -> startActivity(Intent(requireContext(), DevicesActivity::class.java))
-                }
-            }
-            .setNegativeButton(R.string.common_cancel, null)
-            .show()
-    }
-
-    /** 系统小米妙播：成功打开选择器；无权限/不支持时给出对应引导 */
-    private fun openMiPlayOrHint() {
-        when (val result = viewModel.openMiPlayPicker()) {
-            is SystemMiPlayController.Result.Success -> Toast.makeText(
-                requireContext(),
-                "已打开系统小米妙播设备选择",
-                Toast.LENGTH_SHORT
-            ).show()
-
-            is SystemMiPlayController.Result.NoPermission -> MaterialAlertDialogBuilder(requireContext())
-                .setTitle("系统小米妙播")
-                .setMessage(
-                    "系统妙播服务可用，但没有向本应用开放投送权限。\n\n" +
-                        "请先在本应用播放电台，然后下拉控制中心选择“小米妙播”，" +
-                        "或点通知栏媒体卡片的输出按钮选择音箱。\n\n" +
-                        "如需 App 内直接弹出设备列表，需要接入官方 miplay-open-sdk 并在" +
-                        "小米澎湃OS开发者平台开通妙播权限。"
-                )
-                .setPositiveButton(R.string.common_ok, null)
-                .show()
-
-            is SystemMiPlayController.Result.Unsupported -> MaterialAlertDialogBuilder(requireContext())
-                .setTitle("系统小米妙播")
-                .setMessage(
-                    "当前系统没有提供小米妙播服务。\n\n" +
-                        "可改用蓝牙：在系统蓝牙设置中配对音箱后，本应用播放会自动走蓝牙。"
-                )
-                .setPositiveButton(R.string.common_ok, null)
-                .show()
-
-            is SystemMiPlayController.Result.Error -> MaterialAlertDialogBuilder(requireContext())
-                .setTitle("系统小米妙播")
-                .setMessage("打开妙播选择器失败：${result.message}\n\n可改用控制中心妙播或蓝牙。")
-                .setPositiveButton(R.string.common_ok, null)
-                .show()
-        }
-    }
-
-    private fun openBluetoothOrHint() {
-        if (viewModel.openBluetoothSettings()) {
-            Toast.makeText(
-                requireContext(),
-                "请在系统蓝牙设置中连接音箱；连接后本机播放会自动走蓝牙",
-                Toast.LENGTH_LONG
-            ).show()
-        } else {
-            Toast.makeText(requireContext(), "无法打开蓝牙设置", Toast.LENGTH_SHORT).show()
-        }
+        // 所有输出选择、扫描与设备管理统一到“输出”标签页
+        (activity as? MainActivity)?.openOutputTab()
     }
 
     override fun onDestroyView() {

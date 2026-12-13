@@ -182,7 +182,7 @@ class ScheduleFragment : Fragment() {
                                 TimeUtils.nextStart(task.startTime, task.repeatMode, task.customDays)
                             } else null
                             val outputNames = task.outputTargets().map { target ->
-                                target.deviceId?.let { deviceMap[it]?.name } ?: getString(R.string.schedule_local)
+                                target.deviceId?.let { deviceMap[it]?.name } ?: target.localRoute.label
                             }
                             ScheduleItem(
                                 task = task,

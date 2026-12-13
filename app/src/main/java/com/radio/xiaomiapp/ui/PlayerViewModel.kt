@@ -16,6 +16,7 @@ import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
 import com.radio.xiaomiapp.player.PlaybackOutputPrefs
 import com.radio.xiaomiapp.player.PlaybackService
+import com.radio.xiaomiapp.player.PlaybackSessionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 播放器 ViewModel
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -197,12 +198,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             PlaybackService.play(getApplication(), current.stationId, outputs, current.volume)
             _message.value = "已切换 ${outputs.size} 个输出设备"
         } else {
+            PlaybackSessionStore.updateOutputs(getApplication(), outputs, current.volume)
             _message.value = "已选择 ${outputs.size} 个输出设备"
         }
     }
 
     fun setDefaultDevice(device: SpeakerDevice) {
         viewModelScope.launch(Dispatchers.IO) { speakerRepository.setDefault(device) }
+    }
+
+    fun updateDeviceNote(device: SpeakerDevice, note: String?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            speakerRepository.updateNote(device, note)
+            _message.value = "备注已保存：${device.name}"
+        }
     }
 
     /**

@@ -5,7 +5,7 @@ import com.radio.xiaomiapp.core.model.OutputTarget
 
 /**
  * 记住用户上一次明确选择的输出设备与声道，避免选“手机本地”后又被投到默认音箱。
- * 版本：0.3.0
+ * 版本：0.3.1
  */
 object PlaybackOutputPrefs {
 
@@ -17,7 +17,7 @@ object PlaybackOutputPrefs {
     const val UNSET = Long.MIN_VALUE
 
     fun setOutputs(context: Context, targets: List<OutputTarget>) {
-        val normalized = targets.distinctBy { it.deviceId }.take(OutputTarget.MAX_OUTPUTS)
+        val normalized = targets.distinctBy { it.key() }.take(OutputTarget.MAX_OUTPUTS)
         val firstRemote = normalized.firstOrNull { it.deviceId != null }?.deviceId
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_OUTPUTS, OutputTarget.encode(normalized))
