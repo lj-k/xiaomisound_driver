@@ -3,6 +3,7 @@ package com.radio.xiaomiapp.player
 import android.content.Context
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.util.NetworkUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,7 +27,8 @@ import kotlin.math.min
 /**
  * 定时预缓冲：提前把上游流持续写入本地文件，并在开始时间以“延迟流”提供给播放器/音箱。
  * 服务端按实时码率发送，使播放端始终落后录制点约 preloadMinutes 分钟。
- * 版本：0.1.5
+ * 0.3.2：上游断开或 EOF 后自动重连，缓冲文件已有数据即可用。
+ * 版本：0.3.2
  */
 class TimeshiftRelay(private val context: Context) {
 
@@ -48,19 +50,22 @@ class TimeshiftRelay(private val context: Context) {
     private var file: File? = null
     private var writeRaf: RandomAccessFile? = null
     private var readRaf: RandomAccessFile? = null
+    private val clientSockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
 
     @Volatile private var writePosition: Long = 0L
     @Volatile private var bytesPerSecond: Int = DEFAULT_BYTES_PER_SECOND
     @Volatile private var contentType: String = "audio/mpeg"
     @Volatile private var running: Boolean = false
-    @Volatile private var failed: Boolean = false
     @Volatile private var generation: Int = 0
 
     var port: Int = 0
         private set
 
     val isReady: Boolean
-        get() = running && !failed && writePosition > 0
+        get() = running && writePosition > 0
+
+    /** 已录制字节数，供播放侧诊断日志使用 */
+    fun bufferedBytes(): Long = writePosition
 
     fun start(upstreamUrl: String, bitrateKbps: Int): Boolean {
         stop()
@@ -76,7 +81,6 @@ class TimeshiftRelay(private val context: Context) {
             serverSocket = socket
             port = socket.localPort
             running = true
-            failed = false
             generation++
             recordJob = scope.launch { recordLoop(upstreamUrl, generation) }
             acceptJob = scope.launch { acceptLoop(socket, generation) }
@@ -102,65 +106,103 @@ class TimeshiftRelay(private val context: Context) {
         acceptJob?.cancel()
         recordJob?.cancel()
         serverSocket = null
-        runCatching { writeRaf?.close() }
-        runCatching { readRaf?.close() }
-        writeRaf = null
-        readRaf = null
+        // 关闭所有已建立的客户端连接，解除 serve 中阻塞的写操作
+        val pending = synchronized(clientSockets) { clientSockets.toList() }
+        pending.forEach { runCatching { it.close() } }
+        clientSockets.clear()
+        synchronized(this) {
+            runCatching { writeRaf?.close() }
+            runCatching { readRaf?.close() }
+            writeRaf = null
+            readRaf = null
+            writePosition = 0
+        }
         file?.delete()
         file = null
-        writePosition = 0
+        port = 0
         AppLog.i(TAG, "预缓冲已停止")
     }
 
+    /**
+     * 外层重连循环：正常 EOF、HTTP 错误、网络异常都进入指数退避重连，
+     * 只要缓冲文件里已有数据，延迟播放仍然可用。
+     */
     private suspend fun recordLoop(upstreamUrl: String, gen: Int) {
         val request = Request.Builder()
             .url(upstreamUrl)
-            .header("User-Agent", "XiaomiRadio/0.1.5")
+            .header("User-Agent", "XiaomiRadio/0.3.2")
             .header("Icy-MetaData", "0")
             .build()
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    failed = true
-                    AppLog.w(TAG, "上游 HTTP ${response.code}")
-                    return
-                }
-                contentType = response.header("Content-Type") ?: "audio/mpeg"
-                val body = response.body ?: run { failed = true; return }
-                val input = BufferedInputStream(body.byteStream())
-                val buffer = ByteArray(16 * 1024)
-                var lastRateUpdate = System.currentTimeMillis()
-                var bytesSinceRate = 0L
-                while (running && gen == generation && scope.isActive) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    if (read == 0) continue
-                    synchronized(this) {
-                        writeRaf?.seek(writePosition)
-                        writeRaf?.write(buffer, 0, read)
-                        writePosition += read
+        var attempt = 0
+        while (running && gen == generation && scope.isActive) {
+            var gotData = false
+            var reason = "上游流结束"
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        reason = "上游 HTTP ${response.code}"
+                        AppLog.w(TAG, reason)
+                    } else {
+                        contentType = response.header("Content-Type") ?: "audio/mpeg"
+                        val body = response.body
+                        if (body == null) {
+                            reason = "上游响应为空"
+                        } else {
+                            val input = BufferedInputStream(body.byteStream())
+                            val buffer = ByteArray(16 * 1024)
+                            var lastRateUpdate = System.currentTimeMillis()
+                            var bytesSinceRate = 0L
+                            while (running && gen == generation && scope.isActive) {
+                                val read = input.read(buffer)
+                                if (read < 0) {
+                                    reason = "上游流结束"
+                                    break
+                                }
+                                if (read == 0) continue
+                                gotData = true
+                                synchronized(this) {
+                                    writeRaf?.seek(writePosition)
+                                    writeRaf?.write(buffer, 0, read)
+                                    writePosition += read
+                                }
+                                bytesSinceRate += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastRateUpdate >= 3000) {
+                                    val measured = (bytesSinceRate * 1000 / max(1, now - lastRateUpdate)).toInt()
+                                    if (measured > 4000) bytesPerSecond = measured
+                                    lastRateUpdate = now
+                                    bytesSinceRate = 0
+                                }
+                            }
+                        }
                     }
-                    bytesSinceRate += read
-                    val now = System.currentTimeMillis()
-                    if (now - lastRateUpdate >= 3000) {
-                        val measured = (bytesSinceRate * 1000 / max(1, now - lastRateUpdate)).toInt()
-                        if (measured > 4000) bytesPerSecond = measured
-                        lastRateUpdate = now
-                        bytesSinceRate = 0
-                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reason = e.message ?: e.javaClass.simpleName
             }
-        } catch (e: Exception) {
-            if (running && gen == generation) {
-                failed = true
-                AppLog.w(TAG, "预缓冲录制中断: ${e.message}")
-            }
+            if (gotData) attempt = 0
+            if (!running || gen != generation) break
+            attempt++
+            val wait = ReconnectBackoff.delayMs(attempt)
+            AppLog.w(TAG, "预缓冲录制中断（$reason），${wait}ms 后第 $attempt 次重连")
+            delay(wait)
         }
     }
 
     private suspend fun acceptLoop(socket: ServerSocket, gen: Int) {
         while (running && gen == generation && scope.isActive) {
-            val connection = runCatching { socket.accept() }.getOrNull() ?: continue
+            val connection = try {
+                socket.accept()
+            } catch (e: Exception) {
+                if (!running || gen != generation) break
+                // 避免 accept 持续失败时形成无日志的忙循环
+                AppLog.w(TAG, "预缓冲监听异常：${e.message}")
+                delay(500)
+                continue
+            }
+            clientSockets += connection
             scope.launch { serve(connection, gen) }
         }
     }
@@ -223,6 +265,7 @@ class TimeshiftRelay(private val context: Context) {
         } catch (e: Exception) {
             if (running && gen == generation) AppLog.w(TAG, "预缓冲客户端断开: ${e.message}")
         } finally {
+            clientSockets -= socket
             runCatching { socket.close() }
         }
     }

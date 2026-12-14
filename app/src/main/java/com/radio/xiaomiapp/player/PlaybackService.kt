@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -44,13 +45,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * 播放前台服务：本地 ExoPlayer、DLNA 与小米妙播的矩阵播放。
  * 0.3.0：支持同时选择多个输出设备；小米妙播与本地可按声道路由。
- * 版本：0.3.1
+ * 0.3.2：播放卡顿自动恢复、网络唤醒锁、预缓冲断流重连。
+ * 版本：0.3.2
  */
 class PlaybackService : Service() {
 
@@ -58,6 +62,14 @@ class PlaybackService : Service() {
         private const val TAG = "PlaybackService"
         private const val CHANNEL_ID = "radio_playback"
         private const val NOTIFICATION_ID = 1001
+        /** 卡顿看门狗检查间隔 */
+        private const val STALL_CHECK_INTERVAL_MS = 5_000L
+        /** 自动恢复冷却时间，避免连续重启 */
+        private const val STALL_COOLDOWN_MS = 60_000L
+        /** 自动恢复滚动窗口 */
+        private const val STALL_WINDOW_MS = 15 * 60_000L
+        /** 滚动窗口内允许的最大自动恢复次数 */
+        private const val STALL_MAX_RECOVERIES = 2
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -161,6 +173,13 @@ class PlaybackService : Service() {
     private var miPlayEngine: MiPlayEngine? = null
     private var localOutputActive = false
     private var activeOutputs: List<OutputTarget> = emptyList()
+    private var stallJob: Job? = null
+    private val stallDetector = StallDetector()
+    private val stallBudget = StallRecoveryBudget(
+        cooldownMs = STALL_COOLDOWN_MS,
+        windowMs = STALL_WINDOW_MS,
+        maxRecoveries = STALL_MAX_RECOVERIES
+    )
 
     /** 媒体通知的大图：无专辑图时使用应用图标，保证超级岛播放卡片完整 */
     private val defaultArtwork by lazy {
@@ -172,6 +191,7 @@ class PlaybackService : Service() {
         createChannel()
         setupMediaSession()
         setupAudioFocus()
+        startStallWatchdog()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -192,6 +212,8 @@ class PlaybackService : Service() {
                 if (volume in 0..100) {
                     PlayerStateHolder.update { it.copy(volume = volume) }
                 }
+                // 用户主动点播视为新的会话，重置卡顿自动恢复的滚动计数
+                resetStallGuard()
                 if (stationId > 0) startPlayback(stationId, outputs, useTimeshift)
             }
             ACTION_PREPARE_TIMESHIFT -> {
@@ -228,6 +250,8 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         sessionId++
+        stallJob?.cancel()
+        stallJob = null
         playJob?.cancel()
         stopTimeshift()
         miPlayEngine?.stop()
@@ -428,6 +452,79 @@ class PlaybackService : Service() {
         timeshiftWakeLock = null
     }
 
+    // ============ 卡顿看门狗 ============
+
+    /** 用户主动点播时清空卡顿恢复记录，避免沿用上一轮的次数限制 */
+    private fun resetStallGuard() {
+        stallDetector.reset()
+        stallBudget.reset()
+    }
+
+    /** 常驻看门狗：每 5 秒检查一次播放是否停滞，必要时自动重启播放 */
+    private fun startStallWatchdog() {
+        stallJob?.cancel()
+        stallJob = scope.launch {
+            while (isActive) {
+                delay(STALL_CHECK_INTERVAL_MS)
+                try {
+                    checkStall()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.e(TAG, "卡顿看门狗检查异常", e)
+                }
+            }
+        }
+    }
+
+    private fun checkStall() {
+        val player = localPlayer
+        if (player == null) {
+            stallDetector.reset()
+            return
+        }
+        val state = PlayerStateHolder.state.value
+        val now = SystemClock.elapsedRealtime()
+        val position = runCatching { player.currentPosition }.getOrDefault(-1L)
+        if (!stallDetector.shouldRecover(now, state.status, position)) return
+        if (state.stationId <= 0) {
+            stallDetector.reset()
+            return
+        }
+        when (stallBudget.decide(now)) {
+            StallRecoveryBudget.Decision.COOLDOWN -> {
+                stallDetector.reset()
+                return
+            }
+            StallRecoveryBudget.Decision.EXHAUSTED -> {
+                AppLog.w(TAG, "15 分钟内已自动恢复 ${stallBudget.used} 次，停止自动重试")
+                stallDetector.reset()
+                sessionId++
+                playJob?.cancel()
+                stopEngines()
+                PlayerStateHolder.update {
+                    it.copy(
+                        status = PlayerStateHolder.Status.ERROR,
+                        error = "网络不稳定，播放多次中断，请手动重试"
+                    )
+                }
+                updateNotification(state.stationName, "网络不稳定，请手动重试")
+                syncMediaSession()
+                PlaybackSessionStore.save(this, PlayerStateHolder.state.value)
+                RadioWidgetProvider.updateAll(this)
+                return
+            }
+            StallRecoveryBudget.Decision.ALLOW -> Unit
+        }
+        AppLog.w(
+            TAG,
+            "检测到播放卡顿（状态=${state.status}，位置=$position），自动重启播放" +
+                "（第 ${stallBudget.used} 次，实时流）"
+        )
+        stallDetector.reset()
+        startPlayback(state.stationId, activeOutputs.ifEmpty { targetsFromState(state) })
+    }
+
     private fun startPlayback(
         stationId: Long,
         requestedOutputs: List<OutputTarget>,
@@ -439,7 +536,17 @@ class PlaybackService : Service() {
         val relayState = timeshift
         val canUseTimeshift = useTimeshift && relayState != null && relayState.isReady &&
             timeshiftStationId == stationId
-        if (!canUseTimeshift) stopTimeshift()
+        if (!canUseTimeshift) {
+            if (useTimeshift) {
+                AppLog.w(
+                    TAG,
+                    "预缓冲不可用（已录制 ${relayState?.bufferedBytes() ?: 0} 字节，" +
+                        "relay=${relayState != null}，预缓冲电台=$timeshiftStationId，" +
+                        "当前电台=$stationId），回退实时流"
+                )
+            }
+            stopTimeshift()
+        }
 
         val targets = requestedOutputs.distinctBy { it.key() }
             .take(OutputTarget.MAX_OUTPUTS)
@@ -677,6 +784,8 @@ class PlaybackService : Service() {
         )
             .setAudioAttributes(attributes, true)
             .build()
+        // 后台/锁屏播放期间持有网络唤醒锁，避免 CPU 休眠导致缓冲停滞
+        player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (currentSession != sessionId) return
@@ -762,6 +871,8 @@ class PlaybackService : Service() {
             val player = ExoPlayer.Builder(this@PlaybackService)
                 .setAudioAttributes(attributes, true)
                 .build()
+            // 后台/锁屏播放期间持有网络唤醒锁
+            player.setWakeMode(C.WAKE_MODE_NETWORK)
             localPlayer = player
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -862,9 +973,12 @@ class PlaybackService : Service() {
         val hasMiPlay = miPlayEngine != null
         val hasDlna = dlnaClients.isNotEmpty()
         if (!hasLocal && !hasMiPlay && !hasDlna) {
-            // 引擎已被释放（如进程重建/播放结束），按原输出重新拉流
+            // 引擎已被释放（如进程重建/播放结束），按原输出重新拉流；
+            // 若定时预缓冲仍在录制同一电台，优先复用延迟流
             if (state.stationId > 0) {
-                startPlayback(state.stationId, targetsFromState(state))
+                resetStallGuard()
+                val relayReady = timeshift?.isReady == true && timeshiftStationId == state.stationId
+                startPlayback(state.stationId, targetsFromState(state), useTimeshift = relayReady)
             }
             return
         }
@@ -917,7 +1031,16 @@ class PlaybackService : Service() {
         when (PlayerStateHolder.state.value.status) {
             PlayerStateHolder.Status.PLAYING, PlayerStateHolder.Status.BUFFERING -> pausePlayback()
             PlayerStateHolder.Status.PAUSED -> resumePlayback()
-            else -> stopPlayback(notify = true)
+            else -> {
+                val state = PlayerStateHolder.state.value
+                if (state.status == PlayerStateHolder.Status.ERROR && state.stationId > 0) {
+                    // 出错后按播放键表示重试，而不是关闭服务
+                    resetStallGuard()
+                    startPlayback(state.stationId, activeOutputs.ifEmpty { targetsFromState(state) })
+                } else {
+                    stopPlayback(notify = true)
+                }
+            }
         }
     }
 
