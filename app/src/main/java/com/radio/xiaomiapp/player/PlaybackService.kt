@@ -54,7 +54,8 @@ import kotlinx.coroutines.withContext
  * 播放前台服务：本地 ExoPlayer、DLNA 与小米妙播的矩阵播放。
  * 0.3.0：支持同时选择多个输出设备；小米妙播与本地可按声道路由。
  * 0.3.2：播放卡顿自动恢复、网络唤醒锁、预缓冲断流重连。
- * 版本：0.3.2
+ * 0.3.3：预缓冲延迟流结束/出错时无缝切换实时流，并补充播放详情日志。
+ * 版本：0.3.3
  */
 class PlaybackService : Service() {
 
@@ -408,7 +409,7 @@ class PlaybackService : Service() {
                 }
                 acquireTimeshiftWakeLock()
                 val relay = TimeshiftRelay(applicationContext)
-                if (relay.start(resolved, station.bitrate)) {
+                if (relay.start(resolved, station.bitrate, minutes)) {
                     timeshift = relay
                     timeshiftStationId = station.id
                     updateNotification("预缓冲中…", "${station.name} · ${minutes}分钟")
@@ -464,10 +465,14 @@ class PlaybackService : Service() {
     private fun startStallWatchdog() {
         stallJob?.cancel()
         stallJob = scope.launch {
+            var ticks = 0
             while (isActive) {
                 delay(STALL_CHECK_INTERVAL_MS)
+                ticks++
                 try {
                     checkStall()
+                    // 每 12 次（约 60 秒）输出一条播放详情，便于离线定位卡顿原因
+                    if (ticks % 12 == 0) logPlaybackDetail()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -475,6 +480,24 @@ class PlaybackService : Service() {
                 }
             }
         }
+    }
+
+    /** 定期详情日志：状态、位置、输出数量与预缓冲进度 */
+    private fun logPlaybackDetail() {
+        val state = PlayerStateHolder.state.value
+        if (state.status != PlayerStateHolder.Status.PLAYING &&
+            state.status != PlayerStateHolder.Status.BUFFERING
+        ) {
+            return
+        }
+        val position = localPlayer?.let { runCatching { it.currentPosition }.getOrDefault(-1L) } ?: -1L
+        val relay = timeshift
+        AppLog.i(
+            TAG,
+            "播放详情：状态=${state.status} 位置=$position 输出数=${state.outputs.size} " +
+                "预缓冲已录=${relay?.bufferedBytes() ?: 0} 字节 延迟≈${relay?.delaySeconds() ?: 0} 秒" +
+                " 预缓冲电台=$timeshiftStationId"
+        )
     }
 
     private fun checkStall() {
@@ -604,7 +627,11 @@ class PlaybackService : Service() {
                 }
                 if (currentSession != sessionId) return@launch
                 if (timeshiftUrl != null) {
-                    AppLog.i(TAG, "使用预缓冲延迟流 ${station.name}")
+                    AppLog.i(
+                        TAG,
+                        "使用预缓冲延迟流 ${station.name}（已录 ${relayState?.bufferedBytes() ?: 0} 字节，" +
+                            "延迟约 ${relayState?.delaySeconds() ?: 0} 秒）"
+                    )
                 }
 
                 val volume = PlayerStateHolder.state.value.volume
@@ -666,7 +693,8 @@ class PlaybackService : Service() {
                         localChannels = localTarget?.channels,
                         localSelected = localTarget != null,
                         localRoute = localTarget?.localRoute ?: LocalRoute.SPEAKER,
-                        volume = volume
+                        volume = volume,
+                        timeshiftStream = timeshiftUrl != null
                     )
                     localPlayer = player
                     localOutputActive = localTarget != null
@@ -771,7 +799,8 @@ class PlaybackService : Service() {
         localChannels: ChannelMode?,
         localSelected: Boolean,
         localRoute: LocalRoute,
-        volume: Int
+        volume: Int,
+        timeshiftStream: Boolean = false
     ): ExoPlayer {
         applyLocalRoute(localRoute)
         val attributes = AudioAttributes.Builder()
@@ -786,9 +815,15 @@ class PlaybackService : Service() {
             .build()
         // 后台/锁屏播放期间持有网络唤醒锁，避免 CPU 休眠导致缓冲停滞
         player.setWakeMode(C.WAKE_MODE_NETWORK)
+        // 仅在状态真正变化时输出调试日志，避免看门狗轮询导致刷屏
+        var lastLoggedState = -1
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (currentSession != sessionId) return
+                if (playbackState != lastLoggedState) {
+                    lastLoggedState = playbackState
+                    AppLog.d(TAG, "播放状态=${playbackStateName(playbackState)} 预缓冲流=$timeshiftStream")
+                }
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.BUFFERING) }
@@ -798,6 +833,16 @@ class PlaybackService : Service() {
                         updateNotification(station.name, "播放中")
                     }
                     Player.STATE_ENDED -> {
+                        if (timeshiftStream) {
+                            // 延迟流被服务端结束（缓冲耗尽），无缝切回实时流，不置 IDLE
+                            AppLog.i(TAG, "预缓冲延迟流播放结束，切换实时流")
+                            startPlayback(
+                                station.id,
+                                activeOutputs.ifEmpty { targetsFromState(PlayerStateHolder.state.value) },
+                                useTimeshift = false
+                            )
+                            return
+                        }
                         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE) }
                     }
                 }
@@ -805,6 +850,16 @@ class PlaybackService : Service() {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (currentSession != sessionId) return
+                if (timeshiftStream) {
+                    // 延迟流出错同样切回实时流，避免停在 ERROR
+                    AppLog.w(TAG, "预缓冲延迟流出错（${error.errorCodeName}），切换实时流")
+                    startPlayback(
+                        station.id,
+                        activeOutputs.ifEmpty { targetsFromState(PlayerStateHolder.state.value) },
+                        useTimeshift = false
+                    )
+                    return
+                }
                 AppLog.e(TAG, "解码播放错误: ${error.errorCodeName}", error)
                 PlayerStateHolder.update {
                     it.copy(status = PlayerStateHolder.Status.ERROR, error = friendlyError(error))
@@ -1114,6 +1169,15 @@ class PlaybackService : Service() {
             it.copy(status = PlayerStateHolder.Status.ERROR, error = message)
         }
         updateNotification("播放失败", message)
+    }
+
+    /** ExoPlayer 播放状态名，用于详情日志 */
+    private fun playbackStateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "idle"
+        Player.STATE_BUFFERING -> "buffering"
+        Player.STATE_READY -> "ready"
+        Player.STATE_ENDED -> "ended"
+        else -> "unknown($state)"
     }
 
     private fun friendlyError(error: PlaybackException): String = when {

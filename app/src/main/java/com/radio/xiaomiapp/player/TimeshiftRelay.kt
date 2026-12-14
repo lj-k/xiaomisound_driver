@@ -28,13 +28,19 @@ import kotlin.math.min
  * 定时预缓冲：提前把上游流持续写入本地文件，并在开始时间以“延迟流”提供给播放器/音箱。
  * 服务端按实时码率发送，使播放端始终落后录制点约 preloadMinutes 分钟。
  * 0.3.2：上游断开或 EOF 后自动重连，缓冲文件已有数据即可用。
- * 版本：0.3.2
+ * 0.3.3：固定容量环形缓冲（FIFO），写满覆盖最旧数据；缓冲耗尽且上游长时间无新数据时结束延迟流，
+ *        由播放器无缝切换实时流。
+ * 版本：0.3.3
  */
 class TimeshiftRelay(private val context: Context) {
 
     companion object {
         private const val TAG = "TimeshiftRelay"
         private const val DEFAULT_BYTES_PER_SECOND = 16_000 // 约 128kbps
+        /** 延迟流耗尽后等待上游新数据的最长时间，超过则结束连接 */
+        private const val STARVE_TIMEOUT_MS = 20_000L
+        /** 发送统计日志间隔 */
+        private const val STATS_INTERVAL_MS = 30_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,10 +59,16 @@ class TimeshiftRelay(private val context: Context) {
     private val clientSockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
 
     @Volatile private var writePosition: Long = 0L
+    /** 最近一次已读位置，-1 表示当前没有客户端在读取 */
+    @Volatile private var lastReadPosition: Long = -1L
+    @Volatile private var capacityBytes: Long = 0L
+    @Volatile private var window: TimeshiftWindow? = null
     @Volatile private var bytesPerSecond: Int = DEFAULT_BYTES_PER_SECOND
     @Volatile private var contentType: String = "audio/mpeg"
     @Volatile private var running: Boolean = false
     @Volatile private var generation: Int = 0
+    /** 缓冲耗尽的起始时间，0 表示数据充足 */
+    @Volatile private var starvingSince: Long = 0L
 
     var port: Int = 0
         private set
@@ -64,27 +76,44 @@ class TimeshiftRelay(private val context: Context) {
     val isReady: Boolean
         get() = running && writePosition > 0
 
-    /** 已录制字节数，供播放侧诊断日志使用 */
+    /** 已录制字节数（环形缓冲下等于累计写入量），供播放侧诊断日志使用 */
     fun bufferedBytes(): Long = writePosition
 
-    fun start(upstreamUrl: String, bitrateKbps: Int): Boolean {
+    /** 当前延迟秒数：按最近一次已读位置计算；尚无客户端时按已录制量估算 */
+    fun delaySeconds(): Long {
+        val w = window ?: return 0L
+        val read = lastReadPosition.takeIf { it >= 0L } ?: 0L
+        return w.delayMs(writePosition, read) / 1000L
+    }
+
+    fun start(upstreamUrl: String, bitrateKbps: Int, bufferMinutes: Int): Boolean {
         stop()
         return runCatching {
             val ip = NetworkUtils.localIpv4() ?: throw IllegalStateException("无局域网地址")
-            val temp = File(context.cacheDir, "timeshift-${System.currentTimeMillis()}.buf")
-            file = temp
-            writeRaf = RandomAccessFile(temp, "rw").apply { setLength(0) }
-            readRaf = RandomAccessFile(temp, "r")
             bytesPerSecond = if (bitrateKbps > 0) max(4_000, bitrateKbps * 1000 / 8)
             else DEFAULT_BYTES_PER_SECOND
+            val capacity = TimeshiftWindow.capacityBytes(bufferMinutes, bytesPerSecond)
+            capacityBytes = capacity
+            window = TimeshiftWindow(capacity, bytesPerSecond)
+            val temp = File(context.cacheDir, "timeshift-${System.currentTimeMillis()}.buf")
+            file = temp
+            // 环形缓冲：预置固定容量（稀疏文件，按需占用磁盘），写满后回绕覆盖最旧数据
+            writeRaf = RandomAccessFile(temp, "rw").apply { setLength(capacity) }
+            readRaf = RandomAccessFile(temp, "r")
             val socket = ServerSocket(0, 2, InetAddress.getByName(ip))
             serverSocket = socket
             port = socket.localPort
             running = true
             generation++
+            lastReadPosition = -1L
+            starvingSince = 0L
             recordJob = scope.launch { recordLoop(upstreamUrl, generation) }
             acceptJob = scope.launch { acceptLoop(socket, generation) }
-            AppLog.i(TAG, "预缓冲启动 $ip:$port rate=${bytesPerSecond}B/s")
+            AppLog.i(
+                TAG,
+                "预缓冲启动 $ip:$port 码率=${bytesPerSecond}B/s 容量=${capacity}字节 " +
+                    "窗口=${capacity / max(1, bytesPerSecond.toLong())}秒"
+            )
             true
         }.onFailure {
             AppLog.e(TAG, "预缓冲启动失败", it)
@@ -116,6 +145,10 @@ class TimeshiftRelay(private val context: Context) {
             writeRaf = null
             readRaf = null
             writePosition = 0
+            lastReadPosition = -1L
+            capacityBytes = 0
+            window = null
+            starvingSince = 0L
         }
         file?.delete()
         file = null
@@ -130,7 +163,7 @@ class TimeshiftRelay(private val context: Context) {
     private suspend fun recordLoop(upstreamUrl: String, gen: Int) {
         val request = Request.Builder()
             .url(upstreamUrl)
-            .header("User-Agent", "XiaomiRadio/0.3.2")
+            .header("User-Agent", "XiaomiRadio/0.3.3")
             .header("Icy-MetaData", "0")
             .build()
         var attempt = 0
@@ -160,16 +193,16 @@ class TimeshiftRelay(private val context: Context) {
                                 }
                                 if (read == 0) continue
                                 gotData = true
-                                synchronized(this) {
-                                    writeRaf?.seek(writePosition)
-                                    writeRaf?.write(buffer, 0, read)
-                                    writePosition += read
-                                }
+                                synchronized(this) { writeRing(buffer, read) }
                                 bytesSinceRate += read
                                 val now = System.currentTimeMillis()
                                 if (now - lastRateUpdate >= 3000) {
                                     val measured = (bytesSinceRate * 1000 / max(1, now - lastRateUpdate)).toInt()
-                                    if (measured > 4000) bytesPerSecond = measured
+                                    if (measured > 4000) {
+                                        bytesPerSecond = measured
+                                        // 容量在会话内固定，仅更新码率用于延迟估算与发送节流
+                                        window = TimeshiftWindow(capacityBytes, measured)
+                                    }
                                     lastRateUpdate = now
                                     bytesSinceRate = 0
                                 }
@@ -186,9 +219,35 @@ class TimeshiftRelay(private val context: Context) {
             if (!running || gen != generation) break
             attempt++
             val wait = ReconnectBackoff.delayMs(attempt)
-            AppLog.w(TAG, "预缓冲录制中断（$reason），${wait}ms 后第 $attempt 次重连")
+            AppLog.w(
+                TAG,
+                "预缓冲录制中断（$reason），${wait}ms 后第 $attempt 次重连" +
+                    "（写入位置=$writePosition，可用=${availableBytes()} 字节）"
+            )
             delay(wait)
         }
+    }
+
+    /** 环形写入：按文件内偏移分段，写满回绕覆盖最旧数据。调用方需持有 this 锁。 */
+    private fun writeRing(buffer: ByteArray, length: Int) {
+        val raf = writeRaf ?: return
+        val w = window ?: return
+        var written = 0
+        while (written < length) {
+            val position = writePosition + written
+            val chunk = min(w.contiguousBytes(position, length - written), length - written)
+            if (chunk <= 0) break
+            raf.seek(w.fileOffset(position))
+            raf.write(buffer, written, chunk)
+            written += chunk
+        }
+        writePosition += written
+    }
+
+    private fun availableBytes(): Long {
+        val w = window ?: return 0L
+        val read = lastReadPosition.takeIf { it >= 0L } ?: writePosition
+        return w.available(writePosition, read)
     }
 
     private suspend fun acceptLoop(socket: ServerSocket, gen: Int) {
@@ -208,6 +267,8 @@ class TimeshiftRelay(private val context: Context) {
     }
 
     private suspend fun serve(socket: Socket, gen: Int) {
+        var sent = 0L
+        var reason = "连接关闭"
         try {
             socket.soTimeout = 10_000
             val input = BufferedInputStream(socket.getInputStream())
@@ -237,36 +298,84 @@ class TimeshiftRelay(private val context: Context) {
             output.flush()
 
             val raf = readRaf ?: return
-            var readPosition = 0L
-            var sent = 0L
+            // 从窗口内最早的可读数据开始，保证延迟流与已录制内容衔接
+            var readPosition = window?.normalizeRead(0L, writePosition) ?: 0L
+            lastReadPosition = readPosition
+            AppLog.i(
+                TAG,
+                "预缓冲客户端连接：读取位置=$readPosition 可读=${window?.available(writePosition, readPosition) ?: 0L} 字节 " +
+                    "延迟=${delaySeconds()} 秒"
+            )
             val start = System.currentTimeMillis()
+            var lastStats = start
+            var sentAtStats = 0L
             val buffer = ByteArray(8 * 1024)
             while (running && gen == generation && !socket.isClosed) {
-                val available = writePosition - readPosition
-                if (available <= 0) {
+                val w = window ?: run { reason = "缓冲已释放"; break }
+                // 落后超出窗口时跳到最早数据，避免播放已覆盖的内容
+                val normalized = w.normalizeRead(readPosition, writePosition)
+                if (normalized != readPosition) {
+                    AppLog.w(
+                        TAG,
+                        "预缓冲落后超出窗口，跳至最早数据（跳过 ${normalized - readPosition} 字节）"
+                    )
+                    readPosition = normalized
+                    lastReadPosition = normalized
+                }
+                val available = w.available(writePosition, readPosition)
+                if (available <= 0L) {
+                    val now = System.currentTimeMillis()
+                    if (starvingSince == 0L) {
+                        starvingSince = now
+                        AppLog.w(TAG, "预缓冲数据已用尽，等待上游新数据")
+                    } else if (now - starvingSince >= STARVE_TIMEOUT_MS) {
+                        reason = "缓冲耗尽且上游无新数据"
+                        AppLog.w(TAG, "预缓冲已用尽且上游无新数据，结束延迟流")
+                        break
+                    }
                     delay(120)
                     continue
                 }
+                starvingSince = 0L
                 val toRead = min(buffer.size.toLong(), available).toInt()
                 val n = synchronized(this) {
-                    raf.seek(readPosition)
-                    raf.read(buffer, 0, toRead)
+                    raf.seek(w.fileOffset(readPosition))
+                    raf.read(buffer, 0, min(w.contiguousBytes(readPosition, toRead), toRead))
                 }
-                if (n <= 0) { delay(80); continue }
+                if (n <= 0) {
+                    delay(80)
+                    continue
+                }
                 output.write(buffer, 0, n)
                 output.flush()
                 readPosition += n
+                lastReadPosition = readPosition
                 sent += n
-                // 按实时码率节流，保持 preloadMinutes 的延迟
+                // 按实时码率节流，保持预缓冲的延迟
                 val targetElapsed = sent * 1000 / max(4000, bytesPerSecond)
                 val sleep = targetElapsed - (System.currentTimeMillis() - start)
                 if (sleep > 20) delay(sleep)
+                val now = System.currentTimeMillis()
+                if (now - lastStats >= STATS_INTERVAL_MS) {
+                    AppLog.i(
+                        TAG,
+                        "预缓冲发送统计：已发送 ${sent} 字节（本段 ${sent - sentAtStats}），" +
+                            "可用=${w.available(writePosition, readPosition)} 字节，" +
+                            "延迟=${w.delayMs(writePosition, readPosition) / 1000} 秒"
+                    )
+                    lastStats = now
+                    sentAtStats = sent
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (running && gen == generation) AppLog.w(TAG, "预缓冲客户端断开: ${e.message}")
+            reason = e.message ?: e.javaClass.simpleName
+            if (running && gen == generation) AppLog.w(TAG, "预缓冲客户端异常：$reason")
         } finally {
             clientSockets -= socket
             runCatching { socket.close() }
+            AppLog.i(TAG, "预缓冲客户端断开：已发送 $sent 字节，原因=$reason")
         }
     }
 

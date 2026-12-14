@@ -11,13 +11,15 @@ import java.util.Locale
 
 /**
  * 统一日志组件：内存环形缓冲 + 文件滚动留存 + 导出
- * 版本：0.1.2
+ * 版本：0.3.3
  */
 object AppLog {
 
     private const val MAX_MEMORY_LINES = 2000
-    private const val MAX_FILE_BYTES = 1024 * 1024L
+    /** 单文件上限 5MB，保留主文件 + 1 个滚动文件，总量约 10MB */
+    private const val MAX_FILE_BYTES = 5 * 1024 * 1024L
     private const val FILE_NAME = "xiaomiradio.log"
+    private const val ROLL_FILE_NAME = "xiaomiradio.1.log"
 
     private val buffer = ArrayDeque<String>(MAX_MEMORY_LINES)
     private val timeFormat = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault())
@@ -62,6 +64,8 @@ object AppLog {
             buffer.clear()
             runCatching {
                 logFile?.delete()
+                File(logFile?.parentFile, ROLL_FILE_NAME).delete()
+                // 兼容旧版本的 1..3 滚动文件命名
                 for (i in 1..3) File(logFile?.parentFile, "xiaomiradio.$i.log").delete()
                 logFile?.parentFile?.listFiles()
                     ?.filter { it.name.startsWith("crash-") }
@@ -76,13 +80,23 @@ object AppLog {
         val out = File(dir, "xiaomiradio-log-${System.currentTimeMillis()}.txt")
         synchronized(lock) {
             val logDir = logFile?.parentFile
+            // 优先导出磁盘日志（滚动文件在前，主文件在后），文件缺失时回退内存缓冲
+            val fileLines = runCatching {
+                val rolled = File(logDir, ROLL_FILE_NAME).takeIf { it.exists() }?.readLines().orEmpty()
+                val main = logFile?.takeIf { it.exists() }?.readLines().orEmpty()
+                rolled + main
+            }.getOrDefault(emptyList())
             val text = buildString {
                 appendLine("XiaomiRadio 日志导出")
                 appendLine("时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}")
                 appendLine("版本：${appVersion(context)}")
                 appendLine("设备：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
                 appendLine("----------------------------------------")
-                buffer.forEach { appendLine(it) }
+                if (fileLines.isNotEmpty()) {
+                    fileLines.forEach { appendLine(it) }
+                } else {
+                    buffer.forEach { appendLine(it) }
+                }
                 // 附带崩溃文件，便于离线定位闪退
                 val crashes = logDir?.listFiles()
                     ?.filter { it.name.startsWith("crash-") }
@@ -150,13 +164,10 @@ object AppLog {
         val file = logFile ?: return
         runCatching {
             if (file.length() > MAX_FILE_BYTES) {
-                // 滚动保留 4 个文件，总上限约 5MB
-                File(file.parentFile, "xiaomiradio.3.log").delete()
-                for (i in 2 downTo 1) {
-                    val src = File(file.parentFile, if (i == 1) FILE_NAME else "xiaomiradio.$i.log")
-                    val dst = File(file.parentFile, "xiaomiradio.${i + 1}.log")
-                    if (src.exists()) src.renameTo(dst)
-                }
+                // 只保留主文件 + 1 个滚动文件（约 10MB 上限）：丢弃最旧滚动文件，主文件滚为 1
+                val rolled = File(file.parentFile, ROLL_FILE_NAME)
+                rolled.delete()
+                file.renameTo(rolled)
                 file.createNewFile()
             }
             file.appendText(line + "\n")
