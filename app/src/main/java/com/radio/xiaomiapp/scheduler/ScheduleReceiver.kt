@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.PowerManager
 import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.ScheduleTask
 import com.radio.xiaomiapp.player.PlaybackService
 import com.radio.xiaomiapp.player.PlayerStateHolder
@@ -16,7 +17,8 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务触发接收器
- * 版本：0.3.0
+ * 0.3.4：到点触发改为按任务输出重新拉起（PAUSED 不再直接 resume），修复定时任务输出被“输出”页选择覆盖。
+ * 版本：0.3.4
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -120,30 +122,31 @@ class ScheduleReceiver : BroadcastReceiver() {
             PlaybackService.stop(context)
             return
         }
+        // 只有“正在播放且输出与任务完全一致”才复用；PAUSED 一律重新拉起，
+        // 避免 resume 走引擎重建分支时沿用“输出”页/上次会话的输出。
+        val taskTargets = task.outputTargets()
         val state = PlayerStateHolder.state.value
-        val prepared = state.stationId == station.id &&
-            state.status != PlayerStateHolder.Status.IDLE &&
-            state.status != PlayerStateHolder.Status.ERROR
-        if (prepared) {
+        val reuse = ScheduleOutputResolver.canReuseCurrentPlayback(state, station.id, taskTargets)
+        if (reuse) {
             PlaybackService.setVolume(context, task.volume)
-            if (state.status == PlayerStateHolder.Status.PAUSED) {
-                PlaybackService.resume(context)
-            }
             app.scheduleScheduler.clearPreload(taskId)
-            app.scheduleRepository.setLastResult(taskId, "已触发（预缓冲）：${station.name}")
-            AppLog.i("ScheduleReceiver", "任务 $taskId 复用预缓冲并恢复音量 ${station.name}")
+            app.scheduleRepository.setLastResult(taskId, "已触发（复用当前播放）：${station.name}")
+            AppLog.i("ScheduleReceiver", "任务 $taskId 复用当前播放并恢复音量 ${station.name} 输出=${OutputTarget.encode(taskTargets)}")
         } else {
+            val currentSpec = OutputTarget.encode(ScheduleOutputResolver.stateTargets(state))
+            val taskSpec = OutputTarget.encode(taskTargets)
+            AppLog.i("ScheduleReceiver", "任务 $taskId 触发播放 ${station.name} 任务输出=$taskSpec 当前状态=${state.status} 当前输出=$currentSpec")
             val started = PlaybackService.play(
                 context,
                 station.id,
-                task.outputTargets(),
+                taskTargets,
                 task.volume,
                 useTimeshift = true
             )
             app.scheduleScheduler.clearPreload(taskId)
             if (started) {
                 app.scheduleRepository.setLastResult(taskId, "已触发：${station.name}")
-                AppLog.i("ScheduleReceiver", "任务 $taskId 触发播放 ${station.name}")
+                AppLog.i("ScheduleReceiver", "任务 $taskId 播放服务已拉起 ${station.name} 输出=$taskSpec")
             } else {
                 app.scheduleRepository.setLastResult(taskId, "失败：无法启动播放服务")
                 AppLog.w("ScheduleReceiver", "任务 $taskId 启动播放服务被系统拒绝")
