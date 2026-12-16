@@ -19,6 +19,7 @@
 ### 构建
 - versionCode=305 / versionName=0.3.5
 - 全量 JVM 单测 144 项通过（0 失败 / 0 跳过）
+- 正式签名 Release：`app-release.apk` 3,885,549 字节，SHA-256 `401f86b3b57ce5d8015adc5f1f8eb37d17bbee3a69f25f3b2712d31fc8f61a85`；证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`
 
 ## 0.3.4 (2026-12-15)
 
