@@ -30,7 +30,9 @@ import kotlin.math.min
  * 0.3.2：上游断开或 EOF 后自动重连，缓冲文件已有数据即可用。
  * 0.3.3：固定容量环形缓冲（FIFO），写满覆盖最旧数据；缓冲耗尽且上游长时间无新数据时结束延迟流，
  *        由播放器无缝切换实时流。
- * 版本：0.3.3
+ * 0.3.5：发送改为按码率小分片节流（单次等待不超过 500ms），避免长睡导致客户端读超时断开；
+ *        录制侧按时测速率识别上游长期低速并强制重连，并周期输出录制统计。
+ * 版本：0.3.5
  */
 class TimeshiftRelay(private val context: Context) {
 
@@ -41,6 +43,10 @@ class TimeshiftRelay(private val context: Context) {
         private const val STARVE_TIMEOUT_MS = 20_000L
         /** 发送统计日志间隔 */
         private const val STATS_INTERVAL_MS = 30_000L
+        /** 录制统计日志间隔 */
+        private const val RECORD_STATS_INTERVAL_MS = 60_000L
+        /** 单次发送分片上限，保证发送节奏平滑 */
+        private const val MAX_SEND_CHUNK = 8_192
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,6 +70,8 @@ class TimeshiftRelay(private val context: Context) {
     @Volatile private var capacityBytes: Long = 0L
     @Volatile private var window: TimeshiftWindow? = null
     @Volatile private var bytesPerSecond: Int = DEFAULT_BYTES_PER_SECOND
+    /** 启动时的名义码率，用于判定上游速率是否过低 */
+    @Volatile private var nominalBytesPerSecond: Int = DEFAULT_BYTES_PER_SECOND
     @Volatile private var contentType: String = "audio/mpeg"
     @Volatile private var running: Boolean = false
     @Volatile private var generation: Int = 0
@@ -92,6 +100,7 @@ class TimeshiftRelay(private val context: Context) {
             val ip = NetworkUtils.localIpv4() ?: throw IllegalStateException("无局域网地址")
             bytesPerSecond = if (bitrateKbps > 0) max(4_000, bitrateKbps * 1000 / 8)
             else DEFAULT_BYTES_PER_SECOND
+            nominalBytesPerSecond = bytesPerSecond
             val capacity = TimeshiftWindow.capacityBytes(bufferMinutes, bytesPerSecond)
             capacityBytes = capacity
             window = TimeshiftWindow(capacity, bytesPerSecond)
@@ -163,7 +172,7 @@ class TimeshiftRelay(private val context: Context) {
     private suspend fun recordLoop(upstreamUrl: String, gen: Int) {
         val request = Request.Builder()
             .url(upstreamUrl)
-            .header("User-Agent", "XiaomiRadio/0.3.3")
+            .header("User-Agent", "XiaomiRadio/0.3.5")
             .header("Icy-MetaData", "0")
             .build()
         var attempt = 0
@@ -185,6 +194,10 @@ class TimeshiftRelay(private val context: Context) {
                             val buffer = ByteArray(16 * 1024)
                             var lastRateUpdate = System.currentTimeMillis()
                             var bytesSinceRate = 0L
+                            // 本次连接的上游速率监控：识别“缓慢滴流”的上游
+                            val rateMonitor = UpstreamRateMonitor()
+                            var lastStatsMs = lastRateUpdate
+                            var segmentBytes = 0L
                             while (running && gen == generation && scope.isActive) {
                                 val read = input.read(buffer)
                                 if (read < 0) {
@@ -195,7 +208,9 @@ class TimeshiftRelay(private val context: Context) {
                                 gotData = true
                                 synchronized(this) { writeRing(buffer, read) }
                                 bytesSinceRate += read
+                                segmentBytes += read
                                 val now = System.currentTimeMillis()
+                                rateMonitor.onBytes(read, now)
                                 if (now - lastRateUpdate >= 3000) {
                                     val measured = (bytesSinceRate * 1000 / max(1, now - lastRateUpdate)).toInt()
                                     if (measured > 4000) {
@@ -205,6 +220,22 @@ class TimeshiftRelay(private val context: Context) {
                                     }
                                     lastRateUpdate = now
                                     bytesSinceRate = 0
+                                }
+                                val windowRate = rateMonitor.measuredBytesPerSecond(now)
+                                if (rateMonitor.shouldReconnect(now, nominalBytesPerSecond)) {
+                                    reason = "预缓冲上游速率过低（实测 $windowRate B/s，" +
+                                        "名义 $nominalBytesPerSecond B/s），强制重连"
+                                    AppLog.w(TAG, reason)
+                                    break
+                                }
+                                if (now - lastStatsMs >= RECORD_STATS_INTERVAL_MS) {
+                                    AppLog.i(
+                                        TAG,
+                                        "预缓冲录制统计：本段 $segmentBytes 字节，实测 $windowRate B/s，" +
+                                            "写入位置=$writePosition，窗口可用=${availableBytes()} 字节"
+                                    )
+                                    lastStatsMs = now
+                                    segmentBytes = 0L
                                 }
                             }
                         }
@@ -309,8 +340,14 @@ class TimeshiftRelay(private val context: Context) {
             val start = System.currentTimeMillis()
             var lastStats = start
             var sentAtStats = 0L
+            var chunkAtStats = 0
             val buffer = ByteArray(8 * 1024)
+            // 每个连接独立的发送节流：按码率均匀发送，单次等待不超过 500ms
+            val throttle = PacingThrottle(bytesPerSecond)
             while (running && gen == generation && !socket.isClosed) {
+                val loopNow = System.currentTimeMillis()
+                val wait = throttle.delayMs(loopNow)
+                if (wait > 0) delay(wait)
                 val w = window ?: run { reason = "缓冲已释放"; break }
                 // 落后超出窗口时跳到最早数据，避免播放已覆盖的内容
                 val normalized = w.normalizeRead(readPosition, writePosition)
@@ -337,7 +374,10 @@ class TimeshiftRelay(private val context: Context) {
                     continue
                 }
                 starvingSince = 0L
-                val toRead = min(buffer.size.toLong(), available).toInt()
+                val toRead = min(
+                    min(buffer.size.toLong(), available),
+                    max(1024, bytesPerSecond / 2).toLong().coerceAtMost(MAX_SEND_CHUNK.toLong())
+                ).toInt()
                 val n = synchronized(this) {
                     raf.seek(w.fileOffset(readPosition))
                     raf.read(buffer, 0, min(w.contiguousBytes(readPosition, toRead), toRead))
@@ -352,14 +392,16 @@ class TimeshiftRelay(private val context: Context) {
                 lastReadPosition = readPosition
                 sent += n
                 // 按实时码率节流，保持预缓冲的延迟
-                val targetElapsed = sent * 1000 / max(4000, bytesPerSecond)
-                val sleep = targetElapsed - (System.currentTimeMillis() - start)
-                if (sleep > 20) delay(sleep)
+                throttle.onSent(n, System.currentTimeMillis())
+                chunkAtStats = n
                 val now = System.currentTimeMillis()
                 if (now - lastStats >= STATS_INTERVAL_MS) {
+                    val span = max(1L, now - lastStats)
+                    val measuredRate = (sent - sentAtStats) * 1000 / span
                     AppLog.i(
                         TAG,
                         "预缓冲发送统计：已发送 ${sent} 字节（本段 ${sent - sentAtStats}），" +
+                            "实测 ${measuredRate} B/s（目标 $bytesPerSecond B/s，分片 $chunkAtStats 字节），" +
                             "可用=${w.available(writePosition, readPosition)} 字节，" +
                             "延迟=${w.delayMs(writePosition, readPosition) / 1000} 秒"
                     )

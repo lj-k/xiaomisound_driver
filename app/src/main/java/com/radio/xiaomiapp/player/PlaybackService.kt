@@ -55,7 +55,8 @@ import kotlinx.coroutines.withContext
  * 0.3.0：支持同时选择多个输出设备；小米妙播与本地可按声道路由。
  * 0.3.2：播放卡顿自动恢复、网络唤醒锁、预缓冲断流重连。
  * 0.3.3：预缓冲延迟流结束/出错时无缝切换实时流，并补充播放详情日志。
- * 版本：0.3.3
+ * 0.3.5：引擎建立完成后以播放器真实状态判定播放/缓冲，避免状态被误置为 BUFFERING 触发看门狗空转重启。
+ * 版本：0.3.5
  */
 class PlaybackService : Service() {
 
@@ -711,6 +712,7 @@ class PlaybackService : Service() {
                     if (miPlayOutputs.isNotEmpty()) {
                         val engine = MiPlayEngine(this@PlaybackService)
                         miPlayEngine = engine
+                        val castStartMs = SystemClock.elapsedRealtime()
                         val castResult = withContext(Dispatchers.IO) {
                             engine.start(
                                 miPlayOutputs.map { (device, channels) ->
@@ -733,7 +735,11 @@ class PlaybackService : Service() {
                             }
                         } else {
                             val message = castResult.exceptionOrNull()?.message ?: "未知错误"
-                            AppLog.e(TAG, "MiPlay 矩阵直投失败：$message")
+                            val elapsedMs = SystemClock.elapsedRealtime() - castStartMs
+                            AppLog.e(
+                                TAG,
+                                "MiPlay 矩阵直投失败：$message（设备数=${miPlayOutputs.size}，耗时=${elapsedMs}ms）"
+                            )
                             engine.stop()
                             miPlayEngine = null
                             errors += "小米妙播失败：$message"
@@ -770,11 +776,10 @@ class PlaybackService : Service() {
                             deviceName = names.ifBlank { "手机本地" },
                             mode = mode,
                             outputs = started,
-                            status = if (appDecodeStarted) {
-                                PlayerStateHolder.Status.BUFFERING
-                            } else {
-                                PlayerStateHolder.Status.PLAYING
-                            },
+                            status = PlaybackStatusResolver.resolve(
+                                appDecodeStarted,
+                                localPlayer?.playbackState == Player.STATE_READY
+                            ),
                             error = errors.takeIf { list -> list.isNotEmpty() }?.joinToString("；")
                         )
                     }

@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * 播放恢复策略单元测试：预缓冲重连退避与播放卡顿检测
- * 版本：0.01
+ * 0.3.5：补充 BUFFERING 状态下位置前进不触发、位置冻结仍触发的用例。
+ * 版本：0.3.5
  */
 class PlaybackRecoveryPolicyTest {
 
@@ -37,6 +38,29 @@ class PlaybackRecoveryPolicyTest {
         assertFalse(detector.shouldRecover(0L, PlayerStateHolder.Status.BUFFERING, -1L))
         assertFalse(detector.shouldRecover(40_000L, PlayerStateHolder.Status.BUFFERING, -1L))
         assertTrue(detector.shouldRecover(46_000L, PlayerStateHolder.Status.BUFFERING, -1L))
+    }
+
+    @Test
+    fun stallDetector_bufferingWithProgress_neverTriggers() {
+        val detector = StallDetector()
+        var now = 0L
+        var position = 0L
+        assertFalse(detector.shouldRecover(now, PlayerStateHolder.Status.BUFFERING, position))
+        // 位置持续前进说明实际在播放，即使超过 45 秒也不应判定卡顿
+        repeat(20) {
+            now += 5_000L
+            position += 5_000L
+            assertFalse(detector.shouldRecover(now, PlayerStateHolder.Status.BUFFERING, position))
+        }
+        assertTrue(now > 45_000L)
+    }
+
+    @Test
+    fun stallDetector_bufferingPositionFrozen_triggersAfterTimeout() {
+        val detector = StallDetector()
+        assertFalse(detector.shouldRecover(0L, PlayerStateHolder.Status.BUFFERING, 1_000L))
+        assertFalse(detector.shouldRecover(30_000L, PlayerStateHolder.Status.BUFFERING, 1_000L))
+        assertTrue(detector.shouldRecover(46_000L, PlayerStateHolder.Status.BUFFERING, 1_000L))
     }
 
     // ============ StallDetector：PLAYING ============

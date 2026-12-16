@@ -2,7 +2,8 @@ package com.radio.xiaomiapp.player
 
 /**
  * 播放恢复策略：预缓冲断流重连退避与播放卡顿检测，均为纯 Kotlin 逻辑便于单测。
- * 版本：0.01
+ * 0.3.5：BUFFERING 状态下若播放位置仍在前进，视为实际在播放，不累计缓冲超时。
+ * 版本：0.3.5
  */
 object ReconnectBackoff {
 
@@ -55,17 +56,25 @@ class StallDetector(
             return false
         }
         return if (status == PlayerStateHolder.Status.BUFFERING) {
-            checkBuffering(nowMs)
+            checkBuffering(nowMs, positionMs)
         } else {
             checkPlaying(nowMs, positionMs)
         }
     }
 
-    private fun checkBuffering(nowMs: Long): Boolean {
-        // 缓冲阶段不做位置冻结判定，切回播放时重新建立基准
+    private fun checkBuffering(nowMs: Long, positionMs: Long): Boolean {
+        // 缓冲阶段以位置是否前进为准：位置仍在前进说明实际在播放，重新开始缓冲计时
+        if (positionMs >= 0L && lastPosition >= 0L && positionMs != lastPosition) {
+            lastPosition = positionMs
+            bufferingSince = nowMs
+            playingInitialized = false
+            frozenSince = -1L
+            return false
+        }
+        // 只记录位置基准，不参与冻结计时
+        lastPosition = positionMs
         playingInitialized = false
         frozenSince = -1L
-        lastPosition = -1L
         if (bufferingSince < 0L) {
             bufferingSince = nowMs
             return false
