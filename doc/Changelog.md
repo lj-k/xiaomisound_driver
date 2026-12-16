@@ -17,6 +17,7 @@
 ### 构建
 - versionCode=306 / versionName=0.3.6
 - 全量 JVM 单测 144 项通过（0 失败 / 0 跳过）
+- 正式签名 Release：`app-release.apk` 3,885,165 字节，SHA-256 `8ff9042521d8d51faab81f716e9cca83e6de931be83539371b53723b06a1683d`；证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`
 
 ## 0.3.5 (2026-12-16)
 
