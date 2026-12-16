@@ -56,7 +56,8 @@ import kotlinx.coroutines.withContext
  * 0.3.2：播放卡顿自动恢复、网络唤醒锁、预缓冲断流重连。
  * 0.3.3：预缓冲延迟流结束/出错时无缝切换实时流，并补充播放详情日志。
  * 0.3.5：引擎建立完成后以播放器真实状态判定播放/缓冲，避免状态被误置为 BUFFERING 触发看门狗空转重启。
- * 版本：0.3.5
+ * 0.3.6：矩阵播放失败只屏蔽无法播放的设备，不再回退手机扬声器；全部失败进入 ERROR；仅在用户显式选择本机时手机出声。
+ * 版本：0.3.6
  */
 class PlaybackService : Service() {
 
@@ -742,29 +743,68 @@ class PlaybackService : Service() {
                             )
                             engine.stop()
                             miPlayEngine = null
-                            errors += "小米妙播失败：$message"
-                            if (localTarget == null) {
-                                // 没有本地输出时恢复手机出声，避免完全无声
-                                localPlayer?.volume = volume / 100f
-                                localOutputActive = true
-                                started += PlayerStateHolder.OutputState(
-                                    -1L,
-                                    LocalRoute.SPEAKER.label,
-                                    PlayerStateHolder.Mode.LOCAL,
-                                    ChannelMode.STEREO,
-                                    LocalRoute.SPEAKER
-                                )
-                            }
+                            // 妙播失败只屏蔽这些设备，不回退手机扬声器；
+                            // 同时选中的本机/DLNA 输出继续播放
+                            val failedNames = miPlayOutputs.joinToString("、") { it.first.name }
+                            errors += "小米妙播连接失败：$failedNames"
+                            AppLog.w(TAG, "已屏蔽妙播设备：$failedNames（$message）")
                         }
                     }
                 }
 
                 if (started.isEmpty()) {
-                    AppLog.w(TAG, "所有输出设备均失败，回退手机本地")
-                    playLocal(station, resolvedUrl)
-                    PlayerStateHolder.update {
-                        it.copy(error = errors.joinToString("；").ifBlank { "输出设备连接失败，已切换手机播放" })
+                    // 全部输出均失败：屏蔽所有输出并置 ERROR，绝不回退手机扬声器
+                    val detail = errors.joinToString("；").ifBlank { "所有输出连接失败" }
+                    AppLog.w(TAG, "所有输出设备均失败，已屏蔽全部输出且不回退手机扬声器：$detail")
+                    stopEngines()
+                    // stopEngines 会清空 activeOutputs，这里恢复用户所选输出，
+                    // 保证「播放」重试仍按原设备尝试，而不是隐式转向手机扬声器
+                    activeOutputs = targets
+                    // 保留本次尝试的输出列表，供播放页/通知重试时继续按原设备拉起
+                    val attempted = targets.map { target ->
+                        val device = target.deviceId?.let { deviceMap[it] }
+                        when {
+                            target.deviceId == null -> PlayerStateHolder.OutputState(
+                                -1L,
+                                target.localRoute.label,
+                                PlayerStateHolder.Mode.LOCAL,
+                                target.channels,
+                                target.localRoute
+                            )
+                            device != null -> PlayerStateHolder.OutputState(
+                                device.id,
+                                device.name,
+                                if (device.supportsMiPlay) PlayerStateHolder.Mode.MIPLAY
+                                else PlayerStateHolder.Mode.SPEAKER,
+                                target.channels
+                            )
+                            else -> PlayerStateHolder.OutputState(
+                                target.deviceId,
+                                "设备#${target.deviceId}",
+                                PlayerStateHolder.Mode.SPEAKER,
+                                target.channels
+                            )
+                        }
                     }
+                    val attemptedModes = attempted.map { it.mode }.distinct()
+                    PlayerStateHolder.update {
+                        it.copy(
+                            stationId = station.id,
+                            stationName = station.name,
+                            deviceId = attempted.firstOrNull { out -> out.deviceId > 0 }?.deviceId ?: -1L,
+                            deviceName = attempted.joinToString(" + ") { out -> out.deviceName },
+                            mode = if (attemptedModes.size == 1) attemptedModes.first()
+                            else PlayerStateHolder.Mode.MULTI,
+                            outputs = attempted,
+                            status = PlayerStateHolder.Status.ERROR,
+                            error = "输出设备不可用：$detail"
+                        )
+                    }
+                    updateNotification(station.name, "输出设备不可用")
+                    syncMediaSession()
+                    PlaybackSessionStore.save(this@PlaybackService, PlayerStateHolder.state.value)
+                    RadioWidgetProvider.updateAll(this@PlaybackService)
+                    return@launch
                 } else {
                     val modes = started.map { it.mode }.distinct()
                     val mode = if (modes.size == 1) modes.first() else PlayerStateHolder.Mode.MULTI
@@ -785,6 +825,9 @@ class PlaybackService : Service() {
                     }
                     updateNotification(station.name, names.ifBlank { "手机本地" })
                     AppLog.i(TAG, "矩阵播放已建立：$names")
+                    if (errors.isNotEmpty()) {
+                        AppLog.w(TAG, "已屏蔽设备/原因：${errors.joinToString("；")}")
+                    }
                 }
                 withContext(Dispatchers.IO) { app.stationRepository.markPlayed(station.id) }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -916,79 +959,6 @@ class PlaybackService : Service() {
         ChannelMode.LEFT -> AudioChannelRoute.LeftAsMono
         ChannelMode.RIGHT -> AudioChannelRoute.RightAsMono
         else -> AudioChannelRoute.Stereo
-    }
-
-    private suspend fun playLocal(station: RadioStation, url: String) {
-        releaseDlna()
-        relay.stop()
-        withContext(Dispatchers.Main.immediate) {
-            releaseLocalPlayer()
-            applyLocalRoute(LocalRoute.SPEAKER)
-            val attributes = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build()
-            val player = ExoPlayer.Builder(this@PlaybackService)
-                .setAudioAttributes(attributes, true)
-                .build()
-            // 后台/锁屏播放期间持有网络唤醒锁
-            player.setWakeMode(C.WAKE_MODE_NETWORK)
-            localPlayer = player
-            player.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    when (playbackState) {
-                        Player.STATE_BUFFERING -> {
-                            PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.BUFFERING) }
-                            updateNotification(station.name, "缓冲中…")
-                        }
-                        Player.STATE_READY -> {
-                            PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING) }
-                            updateNotification(station.name, "手机播放中")
-                        }
-                        Player.STATE_ENDED -> {
-                            PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE) }
-                        }
-                    }
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying) {
-                        PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING) }
-                    }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    AppLog.e(TAG, "本地播放错误: ${error.errorCodeName}", error)
-                    PlayerStateHolder.update {
-                        it.copy(status = PlayerStateHolder.Status.ERROR, error = friendlyError(error))
-                    }
-                    updateNotification(station.name, "播放失败")
-                }
-            })
-            player.setMediaItem(MediaItem.fromUri(url))
-            player.volume = PlayerStateHolder.state.value.volume / 100f
-            player.prepare()
-            player.play()
-            localOutputActive = true
-            activeOutputs = OutputTarget.single(null)
-            PlayerStateHolder.update {
-                it.copy(
-                    mode = PlayerStateHolder.Mode.LOCAL,
-                    deviceName = LocalRoute.SPEAKER.label,
-                    deviceId = -1,
-                    outputs = listOf(
-                        PlayerStateHolder.OutputState(
-                            -1L,
-                            LocalRoute.SPEAKER.label,
-                            PlayerStateHolder.Mode.LOCAL,
-                            ChannelMode.STEREO,
-                            LocalRoute.SPEAKER
-                        )
-                    ),
-                    status = PlayerStateHolder.Status.BUFFERING
-                )
-            }
-        }
     }
 
     private fun launchStatusPolling(deviceId: Long, client: DlnaClient, deviceName: String) {
