@@ -17,6 +17,7 @@
 ### 构建
 - versionCode=307 / versionName=0.3.7
 - 全量 JVM 单测 148 项通过（0 失败 / 0 跳过）
+- 正式签名 Release：`app-release.apk` 3,886,153 字节，SHA-256 `1a914b7515326b6c034c4e47e64916370792571cf5f86589acfdca8f53a4b75f`；证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`
 
 ## 0.3.6 (2026-12-16)
 
