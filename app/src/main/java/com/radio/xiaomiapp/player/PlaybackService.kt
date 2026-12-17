@@ -57,7 +57,8 @@ import kotlinx.coroutines.withContext
  * 0.3.3：预缓冲延迟流结束/出错时无缝切换实时流，并补充播放详情日志。
  * 0.3.5：引擎建立完成后以播放器真实状态判定播放/缓冲，避免状态被误置为 BUFFERING 触发看门狗空转重启。
  * 0.3.6：矩阵播放失败只屏蔽无法播放的设备，不再回退手机扬声器；全部失败进入 ERROR；仅在用户显式选择本机时手机出声。
- * 版本：0.3.6
+ * 0.3.7：妙播矩阵连接最多尝试 3 次（等待 2s/3s），补充首音就绪与矩阵耗时日志，减少瞬时失败导致的无声。
+ * 版本：0.3.7
  */
 class PlaybackService : Service() {
 
@@ -176,6 +177,8 @@ class PlaybackService : Service() {
     private var miPlayEngine: MiPlayEngine? = null
     private var localOutputActive = false
     private var activeOutputs: List<OutputTarget> = emptyList()
+    /** 本次播放请求的单调时钟起点，用于统计首音与矩阵建立耗时 */
+    private var playbackRequestedAtMs: Long = 0L
     private var stallJob: Job? = null
     private val stallDetector = StallDetector()
     private val stallBudget = StallRecoveryBudget(
@@ -558,6 +561,7 @@ class PlaybackService : Service() {
         playJob?.cancel()
         sessionId++
         val currentSession = sessionId
+        playbackRequestedAtMs = SystemClock.elapsedRealtime()
         val relayState = timeshift
         val canUseTimeshift = useTimeshift && relayState != null && relayState.isReady &&
             timeshiftStationId == stationId
@@ -711,43 +715,79 @@ class PlaybackService : Service() {
                         )
                     }
                     if (miPlayOutputs.isNotEmpty()) {
-                        val engine = MiPlayEngine(this@PlaybackService)
-                        miPlayEngine = engine
-                        val castStartMs = SystemClock.elapsedRealtime()
-                        val castResult = withContext(Dispatchers.IO) {
-                            engine.start(
-                                miPlayOutputs.map { (device, channels) ->
-                                    device.toCastDevice() to channels.toRoute()
-                                }
-                            ) { status -> updateNotification(station.name, "妙播：$status") }
-                        }
-                        if (currentSession != sessionId) {
-                            engine.stop()
-                            return@launch
-                        }
-                        if (castResult.isSuccess) {
-                            miPlayOutputs.forEach { (device, channels) ->
-                                started += PlayerStateHolder.OutputState(
-                                    device.id,
-                                    device.name,
-                                    PlayerStateHolder.Mode.MIPLAY,
-                                    channels
-                                )
+                        // 妙播矩阵建链易受瞬时故障影响（Broken pipe、RTSP 握手中断等），最多尝试 3 次
+                        val castDeviceNames = miPlayOutputs.joinToString("、") { it.first.name }
+                        var attempt = 1
+                        var castSucceeded = false
+                        var lastMessage = "未知错误"
+                        while (attempt <= MiPlayRetryPolicy.MAX_ATTEMPTS && !castSucceeded) {
+                            val waitMs = MiPlayRetryPolicy.delayBeforeAttemptMs(attempt)
+                            if (waitMs > 0) delay(waitMs)
+                            if (currentSession != sessionId) {
+                                miPlayEngine?.stop()
+                                miPlayEngine = null
+                                return@launch
                             }
-                        } else {
-                            val message = castResult.exceptionOrNull()?.message ?: "未知错误"
-                            val elapsedMs = SystemClock.elapsedRealtime() - castStartMs
-                            AppLog.e(
+                            AppLog.i(
                                 TAG,
-                                "MiPlay 矩阵直投失败：$message（设备数=${miPlayOutputs.size}，耗时=${elapsedMs}ms）"
+                                "妙播矩阵连接开始：第 $attempt/${MiPlayRetryPolicy.MAX_ATTEMPTS} 次，" +
+                                    "设备=$castDeviceNames（共 ${miPlayOutputs.size} 台）"
                             )
-                            engine.stop()
-                            miPlayEngine = null
+                            val engine = MiPlayEngine(this@PlaybackService)
+                            miPlayEngine = engine
+                            val castStartMs = SystemClock.elapsedRealtime()
+                            val castResult = withContext(Dispatchers.IO) {
+                                engine.start(
+                                    miPlayOutputs.map { (device, channels) ->
+                                        device.toCastDevice() to channels.toRoute()
+                                    }
+                                ) { status -> updateNotification(station.name, "妙播：$status") }
+                            }
+                            if (currentSession != sessionId) {
+                                engine.stop()
+                                miPlayEngine = null
+                                return@launch
+                            }
+                            val elapsedMs = SystemClock.elapsedRealtime() - castStartMs
+                            if (castResult.isSuccess) {
+                                AppLog.i(
+                                    TAG,
+                                    "妙播矩阵连接成功：第 $attempt 次，耗时=${elapsedMs}ms，" +
+                                        "设备=$castDeviceNames"
+                                )
+                                miPlayOutputs.forEach { (device, channels) ->
+                                    started += PlayerStateHolder.OutputState(
+                                        device.id,
+                                        device.name,
+                                        PlayerStateHolder.Mode.MIPLAY,
+                                        channels
+                                    )
+                                }
+                                castSucceeded = true
+                            } else {
+                                lastMessage = castResult.exceptionOrNull()?.message ?: "未知错误"
+                                AppLog.w(
+                                    TAG,
+                                    "妙播矩阵第 $attempt 次失败：$lastMessage" +
+                                        "（耗时=${elapsedMs}ms，设备数=${miPlayOutputs.size}）"
+                                )
+                                engine.stop()
+                                miPlayEngine = null
+                                if (MiPlayRetryPolicy.shouldRetry(attempt)) {
+                                    AppLog.i(
+                                        TAG,
+                                        "将在 ${MiPlayRetryPolicy.delayBeforeAttemptMs(attempt + 1)}ms 后重试妙播连接"
+                                    )
+                                }
+                                attempt++
+                            }
+                        }
+                        if (!castSucceeded) {
                             // 妙播失败只屏蔽这些设备，不回退手机扬声器；
                             // 同时选中的本机/DLNA 输出继续播放
                             val failedNames = miPlayOutputs.joinToString("、") { it.first.name }
                             errors += "小米妙播连接失败：$failedNames"
-                            AppLog.w(TAG, "已屏蔽妙播设备：$failedNames（$message）")
+                            AppLog.w(TAG, "已屏蔽妙播设备：$failedNames（$lastMessage）")
                         }
                     }
                 }
@@ -824,7 +864,11 @@ class PlaybackService : Service() {
                         )
                     }
                     updateNotification(station.name, names.ifBlank { "手机本地" })
-                    AppLog.i(TAG, "矩阵播放已建立：$names")
+                    AppLog.i(
+                        TAG,
+                        "矩阵播放已建立：$names" +
+                            "（耗时=${SystemClock.elapsedRealtime() - playbackRequestedAtMs}ms）"
+                    )
                     if (errors.isNotEmpty()) {
                         AppLog.w(TAG, "已屏蔽设备/原因：${errors.joinToString("；")}")
                     }
@@ -865,6 +909,8 @@ class PlaybackService : Service() {
         player.setWakeMode(C.WAKE_MODE_NETWORK)
         // 仅在状态真正变化时输出调试日志，避免看门狗轮询导致刷屏
         var lastLoggedState = -1
+        // 首次进入 READY（首音可播）时输出一次耗时，便于分析定时播放延迟
+        var firstReadyLogged = false
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (currentSession != sessionId) return
@@ -877,6 +923,15 @@ class PlaybackService : Service() {
                         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.BUFFERING) }
                     }
                     Player.STATE_READY -> {
+                        if (!firstReadyLogged) {
+                            firstReadyLogged = true
+                            AppLog.i(
+                                TAG,
+                                "首音就绪：距播放请求 " +
+                                    "${SystemClock.elapsedRealtime() - playbackRequestedAtMs}ms" +
+                                    "（预缓冲流=$timeshiftStream）"
+                            )
+                        }
                         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING) }
                         updateNotification(station.name, "播放中")
                     }

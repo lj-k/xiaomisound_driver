@@ -3,7 +3,8 @@ package com.radio.xiaomiapp.player
 /**
  * 播放恢复策略：预缓冲断流重连退避与播放卡顿检测，均为纯 Kotlin 逻辑便于单测。
  * 0.3.5：BUFFERING 状态下若播放位置仍在前进，视为实际在播放，不累计缓冲超时。
- * 版本：0.3.5
+ * 0.3.7：新增小米妙播矩阵连接重试策略 MiPlayRetryPolicy。
+ * 版本：0.3.7
  */
 object ReconnectBackoff {
 
@@ -149,4 +150,24 @@ class StallRecoveryBudget(
         lastRecoveryMs = nowMs
         return Decision.ALLOW
     }
+}
+
+/**
+ * 小米妙播矩阵连接重试策略：矩阵首次建链常因 Broken pipe、RTSP 握手中断等瞬时故障失败，
+ * 允许短间隔重试，纯逻辑便于单测。
+ */
+object MiPlayRetryPolicy {
+
+    /** 最大尝试次数（含首次） */
+    const val MAX_ATTEMPTS = 3
+
+    /** 第 attempt 次尝试前的等待：1→0ms（立即尝试），2→2000ms，3→3000ms，其它→3000ms */
+    fun delayBeforeAttemptMs(attempt: Int): Long = when (attempt) {
+        1 -> 0L
+        2 -> 2_000L
+        else -> 3_000L
+    }
+
+    /** 第 attempt 次失败后是否还有下一次尝试 */
+    fun shouldRetry(attempt: Int): Boolean = attempt < MAX_ATTEMPTS
 }

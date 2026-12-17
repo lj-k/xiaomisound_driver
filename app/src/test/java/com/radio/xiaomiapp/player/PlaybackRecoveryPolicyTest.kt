@@ -8,7 +8,8 @@ import org.junit.Test
 /**
  * 播放恢复策略单元测试：预缓冲重连退避与播放卡顿检测
  * 0.3.5：补充 BUFFERING 状态下位置前进不触发、位置冻结仍触发的用例。
- * 版本：0.3.5
+ * 0.3.7：补充妙播矩阵连接重试策略 MiPlayRetryPolicy 的用例。
+ * 版本：0.3.7
  */
 class PlaybackRecoveryPolicyTest {
 
@@ -157,5 +158,33 @@ class PlaybackRecoveryPolicyTest {
         // 超过滚动窗口后重新获得配额
         assertEquals(StallRecoveryBudget.Decision.ALLOW, budget.decide(901_001L))
         assertEquals(1, budget.used)
+    }
+
+    // ============ MiPlayRetryPolicy ============
+
+    @Test
+    fun miPlayRetryPolicy_firstAttemptRunsImmediately() {
+        assertEquals(0L, MiPlayRetryPolicy.delayBeforeAttemptMs(1))
+    }
+
+    @Test
+    fun miPlayRetryPolicy_retryDelaysGrowToThreeSeconds() {
+        assertEquals(2_000L, MiPlayRetryPolicy.delayBeforeAttemptMs(2))
+        assertEquals(3_000L, MiPlayRetryPolicy.delayBeforeAttemptMs(3))
+    }
+
+    @Test
+    fun miPlayRetryPolicy_outOfRangeAttemptUsesMaxDelay() {
+        assertEquals(3_000L, MiPlayRetryPolicy.delayBeforeAttemptMs(0))
+        assertEquals(3_000L, MiPlayRetryPolicy.delayBeforeAttemptMs(4))
+    }
+
+    @Test
+    fun miPlayRetryPolicy_shouldRetryOnlyBeforeMaxAttempts() {
+        assertTrue(MiPlayRetryPolicy.shouldRetry(1))
+        assertTrue(MiPlayRetryPolicy.shouldRetry(2))
+        assertFalse(MiPlayRetryPolicy.shouldRetry(3))
+        assertFalse(MiPlayRetryPolicy.shouldRetry(4))
+        assertEquals(3, MiPlayRetryPolicy.MAX_ATTEMPTS)
     }
 }
