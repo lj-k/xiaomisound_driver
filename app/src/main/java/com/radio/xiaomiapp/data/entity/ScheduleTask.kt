@@ -8,7 +8,8 @@ import com.radio.xiaomiapp.core.model.OutputTarget
 /**
  * 定时播放任务（沿用旧表名与旧列名以支持无损升级）
  * 0.3.0：增加多输出设备与声道配置。
- * 版本：0.3.0
+ * 0.4.0：增加音量渐进秒数（fadeInSeconds）。
+ * 版本：0.4.0
  */
 @Entity(tableName = "schedule_tasks")
 data class ScheduleTask(
@@ -51,7 +52,11 @@ data class ScheduleTask(
     val lastRunAt: Long? = null,
 
     /** 多输出设备与声道：`设备ID:声道;设备ID:声道`，空表示沿用 speakerId */
-    val outputsSpec: String? = null
+    val outputsSpec: String? = null,
+
+    /** 音量渐进秒数：触发播放后从 0 线性升到任务音量，0 表示关闭 */
+    @ColumnInfo(defaultValue = "0")
+    val fadeInSeconds: Int = 0
 ) {
     /** 兼容旧任务：没有 outputsSpec 时回退到单个 speakerId */
     fun outputTargets(): List<OutputTarget> =

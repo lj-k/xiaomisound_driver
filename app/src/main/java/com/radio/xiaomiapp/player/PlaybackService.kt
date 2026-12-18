@@ -42,6 +42,7 @@ import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.widget.RadioWidgetProvider
 import com.suitius.dlnacast.audio.AudioChannelRoute
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +59,8 @@ import kotlinx.coroutines.withContext
  * 0.3.5：引擎建立完成后以播放器真实状态判定播放/缓冲，避免状态被误置为 BUFFERING 触发看门狗空转重启。
  * 0.3.6：矩阵播放失败只屏蔽无法播放的设备，不再回退手机扬声器；全部失败进入 ERROR；仅在用户显式选择本机时手机出声。
  * 0.3.7：妙播矩阵连接最多尝试 3 次（等待 2s/3s），补充首音就绪与矩阵耗时日志，减少瞬时失败导致的无声。
- * 版本：0.3.7
+ * 0.4.0：定时开播支持音量渐进（从 0 线性升到任务音量），暂停/停止/切台/手动调音量时取消。
+ * 版本：0.4.0
  */
 class PlaybackService : Service() {
 
@@ -74,6 +76,8 @@ class PlaybackService : Service() {
         private const val STALL_WINDOW_MS = 15 * 60_000L
         /** 滚动窗口内允许的最大自动恢复次数 */
         private const val STALL_MAX_RECOVERIES = 2
+        /** 渐进期间 DLNA 音量下发最小间隔，避免每步都发 SOAP */
+        private const val FADE_DLNA_PUSH_INTERVAL_MS = 2_000L
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -90,13 +94,15 @@ class PlaybackService : Service() {
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
         const val EXTRA_USE_TIMESHIFT = "use_timeshift"
         const val EXTRA_PRELOAD_MINUTES = "preload_minutes"
+        const val EXTRA_FADE_IN_SECONDS = "fade_in_seconds"
 
         fun play(
             context: Context,
             stationId: Long,
             outputs: List<OutputTarget>,
             volume: Int? = null,
-            useTimeshift: Boolean = false
+            useTimeshift: Boolean = false,
+            fadeInSeconds: Int = 0
         ): Boolean {
             val normalized = outputs.distinctBy { it.key() }.take(OutputTarget.MAX_OUTPUTS)
                 .ifEmpty { OutputTarget.single(null) }
@@ -107,6 +113,7 @@ class PlaybackService : Service() {
                 putExtra(EXTRA_DEVICE_ID, normalized.firstOrNull { it.deviceId != null }?.deviceId ?: -1L)
                 putExtra(EXTRA_USE_TIMESHIFT, useTimeshift)
                 if (volume != null) putExtra(EXTRA_VOLUME, volume)
+                if (fadeInSeconds > 0) putExtra(EXTRA_FADE_IN_SECONDS, fadeInSeconds)
             }
             return start(context, intent)
         }
@@ -117,8 +124,16 @@ class PlaybackService : Service() {
             stationId: Long,
             deviceId: Long?,
             volume: Int? = null,
-            useTimeshift: Boolean = false
-        ): Boolean = play(context, stationId, OutputTarget.single(deviceId), volume, useTimeshift)
+            useTimeshift: Boolean = false,
+            fadeInSeconds: Int = 0
+        ): Boolean = play(
+            context,
+            stationId,
+            OutputTarget.single(deviceId),
+            volume,
+            useTimeshift,
+            fadeInSeconds
+        )
 
         /** 定时预缓冲：提前把流录制到本地，开始时间播放延迟音频 */
         fun prepareTimeshift(
@@ -167,6 +182,12 @@ class PlaybackService : Service() {
     private val dlnaClients = LinkedHashMap<Long, DlnaClient>()
     private val relay = LocalRelayServer()
     private var playJob: Job? = null
+    /** 定时开播音量渐进任务 */
+    private var fadeJob: Job? = null
+    /** 当前/最近一次渐进的目标音量（暂停时直接落到该音量） */
+    private var fadeTargetVolume = 0
+    /** 渐进期间上一次向 DLNA 设备下发音量的时刻 */
+    private var fadeDlnaPushedAtMs = 0L
     private var sessionId = 0
     private var foregroundStarted = false
     private var mediaSession: MediaSessionCompat? = null
@@ -215,12 +236,13 @@ class PlaybackService : Service() {
                     .ifEmpty { OutputTarget.single(legacyDeviceId) }
                 val volume = intent.getIntExtra(EXTRA_VOLUME, -1)
                 val useTimeshift = intent.getBooleanExtra(EXTRA_USE_TIMESHIFT, false)
+                val fadeInSeconds = intent.getIntExtra(EXTRA_FADE_IN_SECONDS, 0).coerceIn(0, 300)
                 if (volume in 0..100) {
                     PlayerStateHolder.update { it.copy(volume = volume) }
                 }
                 // 用户主动点播视为新的会话，重置卡顿自动恢复的滚动计数
                 resetStallGuard()
-                if (stationId > 0) startPlayback(stationId, outputs, useTimeshift)
+                if (stationId > 0) startPlayback(stationId, outputs, useTimeshift, fadeInSeconds)
             }
             ACTION_PREPARE_TIMESHIFT -> {
                 ensureForeground("预缓冲中…", "正在连接并录制音频流")
@@ -256,6 +278,8 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         sessionId++
+        fadeJob?.cancel()
+        fadeJob = null
         stallJob?.cancel()
         stallJob = null
         playJob?.cancel()
@@ -556,12 +580,23 @@ class PlaybackService : Service() {
     private fun startPlayback(
         stationId: Long,
         requestedOutputs: List<OutputTarget>,
-        useTimeshift: Boolean = false
+        useTimeshift: Boolean = false,
+        fadeInSeconds: Int = 0
     ) {
+        // 新会话先取消旧的渐进任务，避免上一轮渐进继续改音量
+        fadeJob?.cancel()
+        fadeJob = null
         playJob?.cancel()
         sessionId++
         val currentSession = sessionId
         playbackRequestedAtMs = SystemClock.elapsedRealtime()
+        // EXTRA_VOLUME 已在 onStartCommand 写入，这里即为本次任务的目标音量
+        val targetVolume = PlayerStateHolder.state.value.volume
+        val initialVolume = if (fadeInSeconds > 0) 0 else targetVolume
+        if (fadeInSeconds > 0) {
+            // 渐进从静音起步：先把状态音量置 0，避免播放器/远端设备按上次音量突然出声
+            PlayerStateHolder.update { it.copy(volume = 0) }
+        }
         val relayState = timeshift
         val canUseTimeshift = useTimeshift && relayState != null && relayState.isReady &&
             timeshiftStationId == stationId
@@ -640,7 +675,7 @@ class PlaybackService : Service() {
                     )
                 }
 
-                val volume = PlayerStateHolder.state.value.volume
+                val volume = initialVolume
                 val started = mutableListOf<PlayerStateHolder.OutputState>()
                 val errors = mutableListOf<String>()
 
@@ -872,6 +907,10 @@ class PlaybackService : Service() {
                     if (errors.isNotEmpty()) {
                         AppLog.w(TAG, "已屏蔽设备/原因：${errors.joinToString("；")}")
                     }
+                    // 输出建立成功后才开始渐进；全部失败/提前返回的路径不启动
+                    if (fadeInSeconds > 0 && currentSession == sessionId) {
+                        startVolumeFade(targetVolume, fadeInSeconds, currentSession)
+                    }
                 }
                 withContext(Dispatchers.IO) { app.stationRepository.markPlayed(station.id) }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1043,12 +1082,18 @@ class PlaybackService : Service() {
     private fun pausePlayback() {
         val state = PlayerStateHolder.state.value
         if (state.status != PlayerStateHolder.Status.PLAYING && state.status != PlayerStateHolder.Status.BUFFERING) return
+        // 暂停即结束渐进，并直接落到目标音量（避免恢复播放时仍是半程音量）
+        val fading = fadeJob != null
+        val fadeTarget = fadeTargetVolume
+        fadeJob?.cancel()
+        fadeJob = null
         localPlayer?.pause()
         miPlayEngine?.pause()
         dlnaClients.values.forEach { client ->
             scope.launch(Dispatchers.IO) { runCatching { client.pause() } }
         }
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PAUSED) }
+        if (fading) applyVolume(fadeTarget)
         updateNotification(state.stationName, "已暂停")
     }
 
@@ -1129,7 +1174,61 @@ class PlaybackService : Service() {
         }
     }
 
+    /**
+     * 音量渐进：从 0 线性升到目标音量，步进 [VolumeFade.STEP_MS]。
+     * 暂停/停止/切台/手动调音量都会取消 fadeJob。
+     */
+    private fun startVolumeFade(target: Int, seconds: Int, currentSession: Int) {
+        fadeJob?.cancel()
+        val safeTarget = target.coerceIn(0, 100)
+        val durationMs = seconds.toLong() * 1000L
+        fadeTargetVolume = safeTarget
+        fadeDlnaPushedAtMs = 0L
+        if (durationMs <= 0L || safeTarget <= 0) {
+            fadeJob = null
+            applyVolume(safeTarget)
+            return
+        }
+        val startedAtMs = SystemClock.elapsedRealtime()
+        // 懒启动：先完成 fadeJob 赋值，避免协程体内清空自己后又被外层赋值覆盖
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            while (isActive && currentSession == sessionId) {
+                val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+                val volume = VolumeFade.volumeAt(safeTarget, elapsedMs, durationMs)
+                applyVolumeQuiet(volume)
+                if (volume >= safeTarget) break
+                delay(VolumeFade.STEP_MS)
+            }
+            if (!isActive || currentSession != sessionId) return@launch
+            fadeJob = null
+            applyVolume(safeTarget)
+            AppLog.i(TAG, "音量渐进完成：目标 $target%，用时 ${seconds}s")
+        }
+        fadeJob = job
+        job.start()
+    }
+
+    /** 渐进过程中的音量下发：只改运行中的引擎，不落库、不写播放会话 */
+    private fun applyVolumeQuiet(volume: Int) {
+        PlayerStateHolder.update { it.copy(volume = volume) }
+        // 纯妙播输出时本地解码器必须保持静音
+        localPlayer?.volume = if (localOutputActive) volume / 100f else 0f
+        miPlayEngine?.setVolume(volume)
+        if (dlnaClients.isEmpty()) return
+        // DLNA 走 SOAP 请求，按间隔下发，结束时（达到目标）立即下发一次
+        val now = SystemClock.elapsedRealtime()
+        if (volume >= fadeTargetVolume || now - fadeDlnaPushedAtMs >= FADE_DLNA_PUSH_INTERVAL_MS) {
+            fadeDlnaPushedAtMs = now
+            dlnaClients.values.forEach { client ->
+                scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
+            }
+        }
+    }
+
     private fun applyVolume(volume: Int) {
+        // 手动调音量优先：立即终止进行中的渐进
+        fadeJob?.cancel()
+        fadeJob = null
         PlayerStateHolder.update { it.copy(volume = volume) }
         PlaybackSessionStore.save(this, PlayerStateHolder.state.value)
         // 纯妙播输出时本地解码器必须保持静音，避免手机与音箱重复出声
@@ -1142,6 +1241,8 @@ class PlaybackService : Service() {
 
     private fun stopPlayback(notify: Boolean) {
         sessionId++
+        fadeJob?.cancel()
+        fadeJob = null
         playJob?.cancel()
         stopTimeshift()
         stopEngines()

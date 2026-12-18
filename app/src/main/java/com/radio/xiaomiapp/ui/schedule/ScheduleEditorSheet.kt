@@ -29,7 +29,8 @@ import kotlinx.coroutines.launch
 /**
  * 定时任务新增/编辑
  * 0.3.0：支持多输出设备与每设备声道选择。
- * 版本：0.3.1
+ * 0.4.0：支持设置音量渐进秒数。
+ * 版本：0.4.0
  */
 class ScheduleEditorSheet : DialogFragment() {
 
@@ -51,6 +52,7 @@ class ScheduleEditorSheet : DialogFragment() {
         private const val KEY_ENABLED = "d_enabled"
         private const val KEY_VOLUME = "d_volume"
         private const val KEY_PRELOAD = "d_preload"
+        private const val KEY_FADE = "d_fade"
 
         fun newInstance(taskId: Long, stationId: Long, outputsSpec: String?): ScheduleEditorSheet =
             ScheduleEditorSheet().apply {
@@ -75,6 +77,7 @@ class ScheduleEditorSheet : DialogFragment() {
     private var startTime = "08:00"
     private var stopTime = "08:30"
     private var preloadMinutes = 2
+    private var fadeInSeconds = 0
     private var customDays = 0
     private var initialized = false
     private var userChoseDevice = false
@@ -212,6 +215,7 @@ class ScheduleEditorSheet : DialogFragment() {
         outState.putBoolean(KEY_ENABLED, binding.switchEnabled.isChecked)
         outState.putInt(KEY_VOLUME, binding.seekVolume.progress)
         outState.putInt(KEY_PRELOAD, binding.etPreloadMinutes.text?.toString()?.toIntOrNull() ?: preloadMinutes)
+        outState.putInt(KEY_FADE, binding.etFadeInSeconds.text?.toString()?.toIntOrNull() ?: fadeInSeconds)
     }
 
     private fun restoreDraft(saved: Bundle?): Boolean {
@@ -229,6 +233,8 @@ class ScheduleEditorSheet : DialogFragment() {
         binding.seekVolume.progress = saved.getInt(KEY_VOLUME, 50)
         preloadMinutes = saved.getInt(KEY_PRELOAD, 2)
         binding.etPreloadMinutes.setText(preloadMinutes.toString())
+        fadeInSeconds = saved.getInt(KEY_FADE, 0)
+        binding.etFadeInSeconds.setText(fadeInSeconds.toString())
         binding.btnStartTime.text = startTime
         binding.btnStopTime.text = stopTime
         selectRepeat(repeatMode)
@@ -264,6 +270,8 @@ class ScheduleEditorSheet : DialogFragment() {
         binding.btnStartTime.text = startTime
         binding.btnStopTime.text = stopTime
         binding.etPreloadMinutes.setText(preloadMinutes.toString())
+        fadeInSeconds = 0
+        binding.etFadeInSeconds.setText("0")
         binding.seekVolume.progress = state.volume
     }
 
@@ -280,6 +288,8 @@ class ScheduleEditorSheet : DialogFragment() {
         binding.btnStopTime.text = stopTime
         preloadMinutes = task.preloadMinutes
         binding.etPreloadMinutes.setText(preloadMinutes.toString())
+        fadeInSeconds = task.fadeInSeconds
+        binding.etFadeInSeconds.setText(fadeInSeconds.toString())
         binding.switchEnabled.isChecked = task.isEnabled
         binding.seekVolume.progress = task.volume
         selectRepeat(repeatMode)
@@ -443,6 +453,7 @@ class ScheduleEditorSheet : DialogFragment() {
         val enabled = binding.switchEnabled.isChecked
         val volume = binding.seekVolume.progress
         preloadMinutes = binding.etPreloadMinutes.text?.toString()?.toIntOrNull()?.coerceIn(0, 60) ?: 2
+        fadeInSeconds = binding.etFadeInSeconds.text?.toString()?.toIntOrNull()?.coerceIn(0, 300) ?: 0
         val next = if (enabled) {
             TimeUtils.nextStart(startTime, repeatMode, customDays)
         } else null
@@ -465,6 +476,7 @@ class ScheduleEditorSheet : DialogFragment() {
                 isEnabled = enabled,
                 volume = volume,
                 preloadMinutes = preloadMinutes,
+                fadeInSeconds = fadeInSeconds,
                 updatedAt = System.currentTimeMillis()
             )
 

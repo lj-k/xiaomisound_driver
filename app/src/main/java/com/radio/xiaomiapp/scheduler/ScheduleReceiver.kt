@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
  * 定时任务触发接收器
  * 0.3.4：到点触发改为按任务输出重新拉起（PAUSED 不再直接 resume），修复定时任务输出被“输出”页选择覆盖。
  * 0.3.7：触发播放日志补充任务音量与预缓冲分钟数，便于排查定时播放延迟。
- * 版本：0.3.7
+ * 0.4.0：触发播放时传递音量渐进秒数（仅新建播放会话，复用分支直接 setVolume）。
+ * 版本：0.4.0
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -135,17 +136,20 @@ class ScheduleReceiver : BroadcastReceiver() {
             AppLog.i("ScheduleReceiver", "任务 $taskId 复用当前播放并恢复音量 ${station.name} 输出=${OutputTarget.encode(taskTargets)}")
         } else {
             val taskSpec = OutputTarget.encode(taskTargets)
+            val taskFade = task.fadeInSeconds.coerceIn(0, 300)
             AppLog.i(
                 "ScheduleReceiver",
                 "任务 $taskId 触发播放 ${station.name} 任务输出=$taskSpec" +
-                    " 音量=${task.volume} 预缓冲=${task.preloadMinutes}分钟 当前状态=${state.status}"
+                    " 音量=${task.volume} 预缓冲=${task.preloadMinutes}分钟 渐进=${taskFade}秒" +
+                    " 当前状态=${state.status}"
             )
             val started = PlaybackService.play(
                 context,
                 station.id,
                 taskTargets,
                 task.volume,
-                useTimeshift = true
+                useTimeshift = true,
+                fadeInSeconds = taskFade
             )
             app.scheduleScheduler.clearPreload(taskId)
             if (started) {

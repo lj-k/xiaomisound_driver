@@ -15,7 +15,8 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 
 /**
  * 定时任务卡片
- * 版本：0.1.5
+ * 0.4.0：展示音量渐进秒数。
+ * 版本：0.4.0
  */
 data class ScheduleItem(
     val task: ScheduleTask,
@@ -70,6 +71,7 @@ class ScheduleCardAdapter(
                 append(TimeUtils.describeRepeat(task.repeatMode, task.customDays))
                 append(" · 音量 ").append(task.volume).append("%")
                 append(" · 预缓冲 ").append(task.preloadMinutes).append(" 分钟")
+                if (task.fadeInSeconds > 0) append(" · 渐进 ").append(task.fadeInSeconds).append(" 秒")
                 if (!task.isEnabled) append(" · 已停用")
             }
             next.text = if (item.nextTriggerAt != null) {
