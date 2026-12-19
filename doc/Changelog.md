@@ -14,6 +14,7 @@
 
 ### 构建
 - versionCode=400 / versionName=0.4.0
+- 正式签名 Release：`app-release.apk` 3,888,037 字节，SHA-256 `33148b7a28fc93b1997d00815a5c771d878865ab7c1493f55af95a983aa4e2c5`；证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`
 
 ## 0.3.7 (2026-12-17)
 
