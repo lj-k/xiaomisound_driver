@@ -28,6 +28,9 @@
 - `:app:assembleRelease` 通过（R8 混淆 + 资源压缩），`app-release.apk` 3,889,681 字节，SHA-256 `452cd1158094a246df78819162471c8271e6edf0acdb91cae69b7dd8630545c5`。
 - 签名校验：`apksigner verify` 通过，证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`，与 0.4.0 同一密钥。
 
+### 发布
+- GitHub Release：https://github.com/lj-k/xiaomisound_driver/releases/tag/v0.4.1（tag 指向 `203617f`，资产 `app-release.apk` 3,889,681 字节）
+
 ### 特别说明
 - 初稿曾写“环境无 Android SDK、未执行构建”和“没有 signing.properties 与签名证书”，两者都是当时的判断：SDK 需现场安装，证书则一直加密存放在 pre-release `v0.1.2-keys`（解密与放置步骤已写入 `AGENTS.md`）。现已取回证书完成正式签名构建，结论以本节实测为准。
 
