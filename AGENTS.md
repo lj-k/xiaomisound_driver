@@ -38,5 +38,51 @@ APP开发要求
 
 测试方案和测试case应保存在github中。
 
-开发APP如果github仓库是私有的，证书签名先放到pre-release。使用zip压缩并使用密码加密。密码为：“{仓库名}+{.}+{仓库第一次commit的日期yyyddmm}”
+## 签名证书（必读，禁止再说“没有证书”）
+
+证书只存在于 GitHub pre-release，不在仓库文件里。发 Release 前先按本节取回，否则只能出 Debug 包。
+
+| 项 | 值 |
+|---|---|
+| 仓库 | `lj-k/xiaomisound_driver` |
+| Pre-release 标题 | 签名私钥备份（加密）— 0.1.2 |
+| Tag | `v0.1.2-keys` |
+| 资产 | `XiaomisoundDriver-keystore-0.1.2.tar.enc` |
+| 加密 | openssl AES-256-CBC + PBKDF2，20 万次迭代 |
+| 密码规则 | `{仓库名}+.{+}+{第一次commit日期 yyyyMMdd}` → 本仓库为 `xiaomisound_driver+.+20261209`（加号是分隔符，不能省） |
+| 密钥库 SHA-256 | `b3fe823146e17e6fec1f287270e5a028a922d3c1c19e2d9f8c2ef75bdd264949` |
+| 证书 | `CN=XiaomiSoundDriver, OU=Dev, O=XiaomiRadio, L=Beijing, ST=Beijing, C=CN` |
+
+取回与放置（两个文件都在 .gitignore 里，绝不提交）：
+
+```bash
+mkdir -p /tmp/keys && cd /tmp/keys
+gh release download v0.1.2-keys -R lj-k/xiaomisound_driver -p '*.enc' --clobber
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+  -in XiaomisoundDriver-keystore-0.1.2.tar.enc \
+  -out keystore-backup.tar \
+  -pass pass:'xiaomisound_driver+.+20261209'
+tar -xf keystore-backup.tar
+sha256sum release-key.jks   # 必须等于上表 SHA-256
+
+# 放置位置（路径由 app/build.gradle.kts 的 file() 决定）
+cp signing.properties  <repo>/signing.properties      # 仓库根目录
+cp release-key.jks     <repo>/app/release-key.jks     # app 模块目录
+```
+
+发版命令：
+
+```bash
+export ANDROID_HOME=<sdk 路径> JAVA_HOME=<JDK 17>
+./gradlew testDebugUnitTest :app:assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+sha256sum app/build/outputs/apk/release/app-release.apk   # 写入 Changelog
+```
+
+注意：
+- 仓库里缺少 `third_party/miplayforwindows` 子模块时编译不过，先 `git submodule update --init --depth 1 third_party/miplayforwindows`。
+- 证书密码可推导且仓库公开，但仍不得把 `signing.properties` / `release-key.jks` 提交进 git。
+- 每次 release 都要在 Changelog 记录 APK 大小、SHA-256 与证书 SHA-256。
+
 每次有小幅度修改都应提交github
+
