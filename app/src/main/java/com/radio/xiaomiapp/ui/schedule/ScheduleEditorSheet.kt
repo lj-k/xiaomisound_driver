@@ -20,6 +20,7 @@ import com.radio.xiaomiapp.R
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.core.util.TimeUtils
 import com.radio.xiaomiapp.data.entity.ScheduleTask
+import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.databinding.SheetScheduleEditBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.ScheduleViewModel
@@ -155,15 +156,19 @@ class ScheduleEditorSheet : DialogFragment() {
                 }
             }
         }
-        // 新建任务未指定设备时，回退到默认设备（不覆盖用户手选）
+        // 新建任务未指定设备时，优先沿用现场输出，其次回退默认设备（不覆盖用户手选）
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.defaultDevice.collect { device ->
-                    if (taskId == 0L && !userChoseDevice && outputs.isEmpty() &&
-                        device != null && (device.canCast || device.supportsMiPlay)
-                    ) {
-                        outputs = listOf(OutputTarget(device.id))
-                        updateDeviceLabel()
+                    if (taskId == 0L && !userChoseDevice && outputs.isEmpty()) {
+                        val live = OutputSelectionStore.outputs(requireContext())
+                        if (live.isNotEmpty()) {
+                            outputs = live
+                            updateDeviceLabel()
+                        } else if (device != null && (device.canCast || device.supportsMiPlay)) {
+                            outputs = listOf(OutputTarget(device.id))
+                            updateDeviceLabel()
+                        }
                     }
                 }
             }
@@ -258,8 +263,11 @@ class ScheduleEditorSheet : DialogFragment() {
             binding.etName.setText("${stationName.ifBlank { "定时" }} 定时播放".trim())
         }
         val argOutputs = OutputTarget.decode(arguments?.getString(ARG_OUTPUTS))
+        val liveSelection = OutputSelectionStore.outputs(requireContext())
         outputs = when {
             argOutputs.isNotEmpty() -> argOutputs
+            // 新建任务默认沿用现场输出，避免任务与手动播放各用一套设备
+            liveSelection.isNotEmpty() -> liveSelection
             state.stationId == stationId && state.outputs.isNotEmpty() ->
                 state.outputs.map {
                     OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)

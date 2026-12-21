@@ -361,20 +361,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun resolvePlayOutputs(): List<com.radio.xiaomiapp.core.model.OutputTarget> {
-        val state = com.radio.xiaomiapp.player.PlayerStateHolder.state.value
-        if (state.status != com.radio.xiaomiapp.player.PlayerStateHolder.Status.IDLE &&
-            state.outputs.isNotEmpty()
-        ) {
-            return state.outputs.map {
-                com.radio.xiaomiapp.core.model.OutputTarget(
-                    it.deviceId.takeIf { id -> id > 0 },
-                    it.channels,
-                    it.localRoute
-                )
-            }
-        }
-        val saved = com.radio.xiaomiapp.player.PlaybackOutputPrefs.lastOutputs(this)
-        if (saved.isNotEmpty()) return saved
+        // 统一读取现场选择：定时任务触发时会用任务配置覆盖它，
+        // 手动点播（含列表点台）只认这一份，不再回读上次会话的输出
+        val selected = com.radio.xiaomiapp.player.OutputSelectionStore.outputs(this)
+        if (selected.isNotEmpty()) return selected
         return withContext(Dispatchers.IO) {
             val device = app.speakerRepository.getDefault()
             com.radio.xiaomiapp.core.model.OutputTarget.single(device?.id)

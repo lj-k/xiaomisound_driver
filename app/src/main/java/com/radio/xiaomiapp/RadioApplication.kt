@@ -9,6 +9,7 @@ import com.radio.xiaomiapp.data.AppDatabase
 import com.radio.xiaomiapp.data.repository.RadioStationRepository
 import com.radio.xiaomiapp.data.repository.ScheduleRepository
 import com.radio.xiaomiapp.data.repository.SpeakerRepository
+import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlaybackSessionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.sources.SiteProviderRegistry
@@ -86,7 +87,9 @@ class RadioApplication : Application() {
                 val snapshot = PlaybackSessionStore.read(this@RadioApplication)
                 if (snapshot.stationId <= 0 || snapshot.status == "IDLE") return@runCatching
                 val station = stationRepository.getById(snapshot.stationId) ?: return@runCatching
-                val targets = OutputTarget.decode(snapshot.outputsSpec)
+                // 输出以现场选择为准，会话快照仅作兜底
+                val targets = OutputSelectionStore.outputs(this@RadioApplication)
+                    .ifEmpty { OutputTarget.decode(snapshot.outputsSpec) }
                     .ifEmpty { OutputTarget.single(null) }
                 val devices = targets.mapNotNull { it.deviceId }
                     .distinct()

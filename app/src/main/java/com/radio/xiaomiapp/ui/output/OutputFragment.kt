@@ -20,7 +20,8 @@ import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.databinding.FragmentOutputBinding
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
-import com.radio.xiaomiapp.player.PlaybackOutputPrefs
+import com.radio.xiaomiapp.player.OutputSelectionRules
+import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.PlayerViewModel
 import kotlinx.coroutines.flow.combine
@@ -42,6 +43,8 @@ class OutputFragment : Fragment() {
     private val channels = mutableMapOf<Any, ChannelMode>()
     private var savedDevices: List<SpeakerDevice> = emptyList()
     private var discoveredDevices: List<SpeakerDiscovery.DiscoveredSpeaker> = emptyList()
+    /** 已载入界面的选择，用于检测现场输出是否被定时任务或播放页替换 */
+    private var appliedSpec: String = ""
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -68,20 +71,34 @@ class OutputFragment : Fragment() {
         binding.btnSystemMiplay.setOnClickListener { openSystemMiPlay() }
         binding.btnBluetoothSettings.setOnClickListener { openBluetoothSettings() }
 
-        val restored = PlayerStateHolder.state.value
-        if (restored.outputs.isNotEmpty()) {
-            loadSelection(
-                restored.outputs.map {
-                    OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
-                }
-            )
-        } else {
-            loadSelection(
-                PlaybackOutputPrefs.lastOutputs(requireContext())
-                    .ifEmpty { OutputTarget.single(null) }
-            )
+        // 播放中显示真实会话输出；其余状态显示现场选择，
+        // 避免定时任务结束后仍停留在任务那套设备上
+        val state = PlayerStateHolder.state.value
+        val sessionTargets = state.outputs.map {
+            OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
         }
+        val selection = OutputSelectionStore.outputs(requireContext())
+        loadSelection(
+            OutputSelectionRules.displayOutputs(state.status, sessionTargets, selection)
+                .ifEmpty { OutputTarget.single(null) }
+        )
         observe()
+        rebuild()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncSelectionFromStore()
+    }
+
+    /** 现场选择被定时任务或播放页改过时，回到本页同步界面 */
+    private fun syncSelectionFromStore() {
+        if (!isAdded || _binding == null) return
+        if (OutputSelectionRules.isActive(PlayerStateHolder.state.value.status)) return
+        val selection = OutputSelectionStore.outputs(requireContext())
+        if (selection.isEmpty()) return
+        if (OutputTarget.encode(selection) == appliedSpec) return
+        loadSelection(selection)
         rebuild()
     }
 
@@ -127,11 +144,13 @@ class OutputFragment : Fragment() {
 
     private fun loadSelection(targets: List<OutputTarget>) {
         selectedKeys.clear()
+        channels.clear()
         targets.forEach { target ->
             val key = target.key()
             selectedKeys += key
             channels[key] = target.channels
         }
+        appliedSpec = OutputTarget.encode(targets)
     }
 
     private fun rebuild() {
@@ -244,6 +263,7 @@ class OutputFragment : Fragment() {
             return
         }
         viewModel.applyOutputs(targets)
+        appliedSpec = OutputTarget.encode(targets)
         rebuild()
     }
 

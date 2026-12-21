@@ -18,6 +18,7 @@ import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
+import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.ui.PlayerViewModel
@@ -85,9 +86,16 @@ class PlayerFragment : Fragment() {
         binding.tvError.setOnClickListener {
             val state = PlayerStateHolder.state.value
             if (state.stationId > 0) {
-                viewModel.replay(state.stationId, state.outputTargets(), state.volume)
+                viewModel.replay(state.stationId, liveOutputs(), state.volume)
             }
         }
+    }
+
+    /** 现场输出：用户/定时任务设定的当前选择，播放页点播与重试都以它为准 */
+    private fun liveOutputs(): List<OutputTarget> {
+        val selected = OutputSelectionStore.outputs(requireContext())
+        if (selected.isNotEmpty()) return selected
+        return PlayerStateHolder.state.value.outputTargets()
     }
 
     private fun handlePlayPause() {
@@ -98,7 +106,7 @@ class PlayerFragment : Fragment() {
             else -> {
                 if (state.stationId > 0) {
                     Toast.makeText(requireContext(), "正在重新播放…", Toast.LENGTH_SHORT).show()
-                    viewModel.replay(state.stationId, state.outputTargets(), state.volume)
+                    viewModel.replay(state.stationId, liveOutputs(), state.volume)
                 } else {
                     (activity as? MainActivity)?.beginPickForPlayer()
                 }
@@ -114,7 +122,7 @@ class PlayerFragment : Fragment() {
         }
         (activity as? MainActivity)?.openScheduleEditor(
             state.stationId,
-            OutputTarget.encode(state.outputTargets())
+            OutputTarget.encode(liveOutputs())
         )
     }
 

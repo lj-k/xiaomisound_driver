@@ -1,6 +1,34 @@
 # Changelog
 
-> 版本号：0.4.0
+> 版本号：0.4.1
+
+## 0.4.1 (2026-12-21)
+
+### 背景
+用户反馈：在“输出”页改成蓝牙后，播放页仍显示定时任务设置的那 4 台设备；现场手动播放与定时播放各有一套输出，互相覆盖。日志 `xiaomiradio-log-20261221-075820.txt` 显示 `07:56:49.005 播放 … 输出=4:stereo, 1:stereo, 2:stereo, 3:stereo`，与定时任务输出完全一致，而用户在此期间刚改过输出。
+
+### 重构：现场输出单一真源
+- 新增 `player/OutputSelectionStore`：唯一保存“当前该用哪些设备”的存储，带 `MANUAL/SCHEDULE` 来源与 `revision`；自动迁移 0.4.0 的 `last_outputs`/`last_device_id`。
+- 新增 `player/OutputSelectionRules`：播放中显示真实会话输出，`IDLE/ERROR/PAUSED` 显示现场选择；纯逻辑可单测。
+- 删除 `PlaybackOutputPrefs`，所有读写改走 `OutputSelectionStore`。
+
+### 修复
+- `PlaybackService.startPlayback` 每次真正起播都把本次输出写回现场选择，并记录来源；定时触发通过 `ScheduleReceiver` 传入 `Origin.SCHEDULE`，满足“定时启动时用任务输出覆盖现场输出”。
+- `PlayerFragment` 点播/出错重试/新建定时任务预填改为读取现场选择，不再复用上次会话的输出。
+- `OutputFragment` 初始与 `onResume` 都从现场选择同步（播放中除外），修掉“改成蓝牙后仍显示 4 台”的显示残留。
+- `MainActivity.resolvePlayOutputs` 只读现场选择，删除“非空闲时沿用上次会话输出”的分支。
+- `PlayerViewModel.applyOutputs` 在未播放时也把选择映射进 `PlayerStateHolder`（补齐设备名与模式），播放页与输出页立即一致。
+- `RadioApplication.restoreLastSession` 输出优先取现场选择，会话快照仅兜底。
+- `ScheduleEditorSheet` 新建任务默认沿用现场输出，其次才回退默认设备。
+
+### 验证
+- 新增 `OutputSelectionRulesTest` 6 项：播放中优先会话输出、空闲/出错显示现场选择、空值回退、活跃状态判定。
+- 全量 JVM 单测 166 项通过（0 失败 / 0 跳过）。
+- `:app:compileDebugKotlin` 与 `:app:assembleDebug` 通过（AGP 8.13.2 / Kotlin 2.2.0 / JDK 17 / compileSdk 36），产物 `app-debug.apk` 11,363,547 字节。
+- 未产出 Release APK：本环境没有 `signing.properties` 与签名证书，发版前需在本地执行 `./gradlew assembleRelease` 并签名。
+
+### 特别说明
+- 初稿曾写“环境无 Android SDK、未执行构建”，那是当时的判断；后续已安装 SDK 并初始化 `third_party/miplayforwindows` 子模块，完成编译、单测与 Debug 打包，结论以本节实测为准。
 
 ## 0.4.0 (2026-12-19)
 

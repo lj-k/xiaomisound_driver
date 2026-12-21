@@ -8,6 +8,7 @@ import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.ScheduleTask
+import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlaybackService
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import kotlinx.coroutines.CoroutineScope
@@ -130,6 +131,8 @@ class ScheduleReceiver : BroadcastReceiver() {
         val state = PlayerStateHolder.state.value
         val reuse = ScheduleOutputResolver.canReuseCurrentPlayback(state, station.id, taskTargets)
         if (reuse) {
+            // 复用时输出本就与任务一致，仍显式把来源标记为定时任务，界面上能看出是任务接管
+            OutputSelectionStore.set(context, taskTargets, OutputSelectionStore.Origin.SCHEDULE)
             PlaybackService.setVolume(context, task.volume)
             app.scheduleScheduler.clearPreload(taskId)
             app.scheduleRepository.setLastResult(taskId, "已触发（复用当前播放）：${station.name}")
@@ -149,7 +152,8 @@ class ScheduleReceiver : BroadcastReceiver() {
                 taskTargets,
                 task.volume,
                 useTimeshift = true,
-                fadeInSeconds = taskFade
+                fadeInSeconds = taskFade,
+                origin = OutputSelectionStore.Origin.SCHEDULE
             )
             app.scheduleScheduler.clearPreload(taskId)
             if (started) {

@@ -14,7 +14,7 @@ import com.radio.xiaomiapp.core.program.ProgramGuideFetcher
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
-import com.radio.xiaomiapp.player.PlaybackOutputPrefs
+import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlaybackService
 import com.radio.xiaomiapp.player.PlaybackSessionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
@@ -183,23 +183,70 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackService.setVolume(getApplication(), volume)
     }
 
-    /** 应用多输出设备（含声道）；播放中会立即按新矩阵重启当前电台 */
+    /** 应用多输出设备（含声道）：写入现场选择；播放中立即按新矩阵重启当前电台 */
     fun applyOutputs(outputs: List<OutputTarget>) {
         if (outputs.isEmpty()) {
             _message.value = "请至少选择一个输出设备"
             return
         }
-        PlaybackOutputPrefs.setOutputs(getApplication(), outputs)
+        val normalized = OutputSelectionStore.set(getApplication(), outputs)
         val current = PlayerStateHolder.state.value
-        if (current.stationId > 0 &&
+        val playing = current.stationId > 0 &&
             current.status != PlayerStateHolder.Status.IDLE &&
             current.status != PlayerStateHolder.Status.ERROR
-        ) {
-            PlaybackService.play(getApplication(), current.stationId, outputs, current.volume)
-            _message.value = "已切换 ${outputs.size} 个输出设备"
+        if (playing) {
+            PlaybackService.play(getApplication(), current.stationId, normalized, current.volume)
+            _message.value = "已切换 ${normalized.size} 个输出设备"
+            return
+        }
+        // 未播放时也把选择同步进播放状态，保证播放页与输出页显示同一份数据
+        viewModelScope.launch {
+            val states = withContext(Dispatchers.IO) { resolveOutputStates(normalized) }
+            PlayerStateHolder.update { state ->
+                state.copy(
+                    outputs = states,
+                    deviceId = states.firstOrNull { it.deviceId > 0 }?.deviceId ?: -1L,
+                    deviceName = states.joinToString(" + ") { it.deviceName },
+                    mode = resolveMode(states)
+                )
+            }
+            PlaybackSessionStore.updateOutputs(getApplication(), normalized, current.volume)
+            _message.value = "已选择 ${normalized.size} 个输出设备"
+        }
+    }
+
+    /** 把输出目标解析为界面展示用的状态（补齐设备名与投放模式） */
+    private suspend fun resolveOutputStates(
+        targets: List<OutputTarget>
+    ): List<PlayerStateHolder.OutputState> = targets.map { target ->
+        val deviceId = target.deviceId
+        if (deviceId == null) {
+            PlayerStateHolder.OutputState(
+                -1L,
+                target.localRoute.label,
+                PlayerStateHolder.Mode.LOCAL,
+                target.channels,
+                target.localRoute
+            )
         } else {
-            PlaybackSessionStore.updateOutputs(getApplication(), outputs, current.volume)
-            _message.value = "已选择 ${outputs.size} 个输出设备"
+            val device = speakerRepository.getById(deviceId)
+            PlayerStateHolder.OutputState(
+                device?.id ?: deviceId,
+                device?.name ?: "设备#$deviceId",
+                if (device?.supportsMiPlay == true) PlayerStateHolder.Mode.MIPLAY
+                else PlayerStateHolder.Mode.SPEAKER,
+                target.channels,
+                target.localRoute
+            )
+        }
+    }
+
+    private fun resolveMode(states: List<PlayerStateHolder.OutputState>): PlayerStateHolder.Mode {
+        val modes = states.map { it.mode }.distinct()
+        return when {
+            modes.isEmpty() -> PlayerStateHolder.Mode.LOCAL
+            modes.size == 1 -> modes.first()
+            else -> PlayerStateHolder.Mode.MULTI
         }
     }
 

@@ -95,6 +95,7 @@ class PlaybackService : Service() {
         const val EXTRA_USE_TIMESHIFT = "use_timeshift"
         const val EXTRA_PRELOAD_MINUTES = "preload_minutes"
         const val EXTRA_FADE_IN_SECONDS = "fade_in_seconds"
+        const val EXTRA_OUTPUT_ORIGIN = "output_origin"
 
         fun play(
             context: Context,
@@ -102,7 +103,8 @@ class PlaybackService : Service() {
             outputs: List<OutputTarget>,
             volume: Int? = null,
             useTimeshift: Boolean = false,
-            fadeInSeconds: Int = 0
+            fadeInSeconds: Int = 0,
+            origin: OutputSelectionStore.Origin = OutputSelectionStore.Origin.MANUAL
         ): Boolean {
             val normalized = outputs.distinctBy { it.key() }.take(OutputTarget.MAX_OUTPUTS)
                 .ifEmpty { OutputTarget.single(null) }
@@ -112,6 +114,7 @@ class PlaybackService : Service() {
                 putExtra(EXTRA_OUTPUTS, OutputTarget.encode(normalized))
                 putExtra(EXTRA_DEVICE_ID, normalized.firstOrNull { it.deviceId != null }?.deviceId ?: -1L)
                 putExtra(EXTRA_USE_TIMESHIFT, useTimeshift)
+                putExtra(EXTRA_OUTPUT_ORIGIN, origin.name)
                 if (volume != null) putExtra(EXTRA_VOLUME, volume)
                 if (fadeInSeconds > 0) putExtra(EXTRA_FADE_IN_SECONDS, fadeInSeconds)
             }
@@ -198,6 +201,8 @@ class PlaybackService : Service() {
     private var miPlayEngine: MiPlayEngine? = null
     private var localOutputActive = false
     private var activeOutputs: List<OutputTarget> = emptyList()
+    /** 当前会话输出的来源：手动选择还是定时任务，卡顿自动恢复沿用同一来源 */
+    private var activeOrigin: OutputSelectionStore.Origin = OutputSelectionStore.Origin.MANUAL
     /** 本次播放请求的单调时钟起点，用于统计首音与矩阵建立耗时 */
     private var playbackRequestedAtMs: Long = 0L
     private var stallJob: Job? = null
@@ -237,12 +242,15 @@ class PlaybackService : Service() {
                 val volume = intent.getIntExtra(EXTRA_VOLUME, -1)
                 val useTimeshift = intent.getBooleanExtra(EXTRA_USE_TIMESHIFT, false)
                 val fadeInSeconds = intent.getIntExtra(EXTRA_FADE_IN_SECONDS, 0).coerceIn(0, 300)
+                val origin = intent.getStringExtra(EXTRA_OUTPUT_ORIGIN)
+                    ?.let { runCatching { OutputSelectionStore.Origin.valueOf(it) }.getOrNull() }
+                    ?: OutputSelectionStore.Origin.MANUAL
                 if (volume in 0..100) {
                     PlayerStateHolder.update { it.copy(volume = volume) }
                 }
                 // 用户主动点播视为新的会话，重置卡顿自动恢复的滚动计数
                 resetStallGuard()
-                if (stationId > 0) startPlayback(stationId, outputs, useTimeshift, fadeInSeconds)
+                if (stationId > 0) startPlayback(stationId, outputs, useTimeshift, fadeInSeconds, origin)
             }
             ACTION_PREPARE_TIMESHIFT -> {
                 ensureForeground("预缓冲中…", "正在连接并录制音频流")
@@ -581,13 +589,15 @@ class PlaybackService : Service() {
         stationId: Long,
         requestedOutputs: List<OutputTarget>,
         useTimeshift: Boolean = false,
-        fadeInSeconds: Int = 0
+        fadeInSeconds: Int = 0,
+        origin: OutputSelectionStore.Origin = activeOrigin
     ) {
         // 新会话先取消旧的渐进任务，避免上一轮渐进继续改音量
         fadeJob?.cancel()
         fadeJob = null
         playJob?.cancel()
         sessionId++
+        activeOrigin = origin
         val currentSession = sessionId
         playbackRequestedAtMs = SystemClock.elapsedRealtime()
         // EXTRA_VOLUME 已在 onStartCommand 写入，这里即为本次任务的目标音量
@@ -612,9 +622,9 @@ class PlaybackService : Service() {
             stopTimeshift()
         }
 
-        val targets = requestedOutputs.distinctBy { it.key() }
-            .take(OutputTarget.MAX_OUTPUTS)
-            .ifEmpty { OutputTarget.single(null) }
+        // 每次真正起播都把本次输出写回现场选择：
+        // 手动播放写入用户选择，定时任务写入任务配置，播放页/输出页此后读取同一份数据
+        val targets = OutputSelectionStore.set(this, requestedOutputs, origin)
 
         playJob = scope.launch {
             try {
@@ -646,7 +656,8 @@ class PlaybackService : Service() {
 
                 AppLog.i(
                     TAG,
-                    "播放 ${station.name} 输出=${targets.joinToString { "${it.deviceId ?: "本地"}:${it.channels.id}" }}"
+                    "播放 ${station.name} 输出=${targets.joinToString { "${it.deviceId ?: "本地"}:${it.channels.id}" }}" +
+                        " 来源=${origin.name}"
                 )
                 PlayerStateHolder.update {
                     it.copy(
