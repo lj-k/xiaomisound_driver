@@ -16,10 +16,11 @@
 
 ### 验证
 - `OutputSelectionRulesTest` 更新为 5 项：现场选择优先、任务覆盖旧会话、空值回退、播放/空闲结果一致、活跃状态判定。
-- 全量 JVM 单测通过；`:app:assembleRelease` 通过，产物信息见下方“发布”。
+- 全量 JVM 单测 165 项通过（0 失败 / 0 跳过）。
+- `:app:assembleRelease` 通过；`app-release.apk` 3,890,753 字节，SHA-256 `fdb93d5feaec4b114b226db080f6b3ec048bf1463e677d5c9f8981c765715c64`；`apksigner verify` 证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`，与 0.4.1 同钥，可直接覆盖升级。
 
 ### 发布
-- 待填
+- GitHub Release：https://github.com/lj-k/xiaomisound_driver/releases/tag/v0.4.2（资产 `app-release.apk`）
 
 ## 0.4.1 (2026-12-21)
 
