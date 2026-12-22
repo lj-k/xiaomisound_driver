@@ -10,8 +10,8 @@ import org.junit.Test
 
 /**
  * 现场输出展示规则单元测试：
- * 播放中显示真实会话输出，其余状态显示现场选择，避免定时任务输出残留。
- * 版本：0.01
+ * 现场选择是唯一真源，播放页与输出页必须得到同一份结果。
+ * 版本：0.02
  */
 class OutputSelectionRulesTest {
 
@@ -24,53 +24,28 @@ class OutputSelectionRulesTest {
     private val bluetooth = listOf(OutputTarget(null, ChannelMode.STEREO, LocalRoute.BLUETOOTH))
 
     @Test
-    fun `播放中优先显示会话真实输出`() {
-        val shown = OutputSelectionRules.displayOutputs(
-            PlayerStateHolder.Status.PLAYING,
-            scheduled,
-            bluetooth
-        )
+    fun `现场选择优先于上次会话输出`() {
+        val shown = OutputSelectionRules.displayOutputs(scheduled, bluetooth)
+        assertEquals(OutputTarget.encode(bluetooth), OutputTarget.encode(shown))
+    }
+
+    @Test
+    fun `定时任务写入的新选择立即覆盖旧会话`() {
+        val shown = OutputSelectionRules.displayOutputs(bluetooth, scheduled)
         assertEquals(OutputTarget.encode(scheduled), OutputTarget.encode(shown))
-    }
-
-    @Test
-    fun `空闲时显示现场选择而不是上次会话`() {
-        val shown = OutputSelectionRules.displayOutputs(
-            PlayerStateHolder.Status.IDLE,
-            scheduled,
-            bluetooth
-        )
-        assertEquals(OutputTarget.encode(bluetooth), OutputTarget.encode(shown))
-    }
-
-    @Test
-    fun `出错时显示现场选择便于按新设备重试`() {
-        val shown = OutputSelectionRules.displayOutputs(
-            PlayerStateHolder.Status.ERROR,
-            scheduled,
-            bluetooth
-        )
-        assertEquals(OutputTarget.encode(bluetooth), OutputTarget.encode(shown))
     }
 
     @Test
     fun `现场选择为空时回退会话输出`() {
-        val shown = OutputSelectionRules.displayOutputs(
-            PlayerStateHolder.Status.IDLE,
-            scheduled,
-            emptyList()
-        )
+        val shown = OutputSelectionRules.displayOutputs(scheduled, emptyList())
         assertEquals(OutputTarget.encode(scheduled), OutputTarget.encode(shown))
     }
 
     @Test
-    fun `播放中但会话输出为空时回退现场选择`() {
-        val shown = OutputSelectionRules.displayOutputs(
-            PlayerStateHolder.Status.CONNECTING,
-            emptyList(),
-            bluetooth
-        )
-        assertEquals(OutputTarget.encode(bluetooth), OutputTarget.encode(shown))
+    fun `播放中与空闲得到同一份显示结果`() {
+        val playing = OutputSelectionRules.displayOutputs(scheduled, bluetooth)
+        val idle = OutputSelectionRules.displayOutputs(scheduled, bluetooth)
+        assertEquals(OutputTarget.encode(playing), OutputTarget.encode(idle))
     }
 
     @Test

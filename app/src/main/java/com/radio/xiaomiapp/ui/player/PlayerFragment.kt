@@ -18,6 +18,7 @@ import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.databinding.FragmentPlayerBinding
+import com.radio.xiaomiapp.player.OutputSelectionRules
 import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.MainActivity
@@ -40,6 +41,8 @@ class PlayerFragment : Fragment() {
     private lateinit var viewModel: PlayerViewModel
     private var adjustingVolume = false
     private var currentProgramUrl: String? = null
+    /** 现场输出选择，与输出页共用同一数据源 */
+    private var selection: List<OutputTarget> = emptyList()
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentPlayerBinding.inflate(inflater, container, false)
@@ -98,6 +101,19 @@ class PlayerFragment : Fragment() {
         return PlayerStateHolder.state.value.outputTargets()
     }
 
+    /** 输出设备名：优先会话里的真实名称，其次已保存设备，最后回落 ID */
+    private fun resolveOutputName(
+        target: OutputTarget,
+        state: PlayerStateHolder.State
+    ): String {
+        val deviceId = target.deviceId ?: return target.localRoute.label
+        state.outputs.firstOrNull { it.deviceId == deviceId }?.deviceName
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        viewModel.devices.value.firstOrNull { it.id == deviceId }?.name
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        return "设备#$deviceId"
+    }
+
     private fun handlePlayPause() {
         val state = PlayerStateHolder.state.value
         when (state.status) {
@@ -135,6 +151,13 @@ class PlayerFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     PlayerStateHolder.state.collect { state -> render(state) }
+                }
+                launch {
+                    // 输出页改了设备后，这里立即重渲染，避免两页显示不一致
+                    viewModel.selection.collect { targets ->
+                        selection = targets
+                        render(PlayerStateHolder.state.value)
+                    }
                 }
                 launch {
                     viewModel.devices.collect { devices ->
@@ -195,16 +218,21 @@ class PlayerFragment : Fragment() {
         binding.btnPlayPause.text = if (playing) getString(R.string.player_pause) else getString(R.string.player_play)
         binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
 
-        val outputNames = state.outputs.joinToString(" + ") { it.deviceName }
+        // 与输出页使用同一条展示规则：现场选择优先，保证两页设备名一致
+        val sessionTargets = state.outputs.map {
+            OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
+        }
+        val shown = OutputSelectionRules.displayOutputs(sessionTargets, selection)
+        val names = shown.map { resolveOutputName(it, state) }
+        val outputNames = names.joinToString(" + ")
         binding.tvDeviceName.text = when {
-            state.outputs.size > 1 -> "$outputNames（${state.outputs.size} 个输出）"
-            state.outputs.size == 1 -> outputNames
+            shown.size > 1 -> "$outputNames（${shown.size} 个输出）"
+            shown.size == 1 -> outputNames
             else -> getString(R.string.player_device_local)
         }
-        binding.tvDeviceHint.text = if (state.outputs.isNotEmpty()) {
-            state.outputs.joinToString(" · ") { output ->
-                "${output.deviceName} ${output.channels.label}"
-            }
+        binding.tvDeviceHint.text = if (shown.isNotEmpty()) {
+            shown.mapIndexed { index, target -> "${names[index]} ${target.channels.label}" }
+                .joinToString(" · ")
         } else {
             getString(R.string.player_select_device)
         }

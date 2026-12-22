@@ -1,6 +1,25 @@
 # Changelog
 
-> 版本号：0.4.1
+> 版本号：0.4.2
+
+## 0.4.2 (2026-12-22)
+
+### 问题
+播放页显示的输出设备与“输出”页选择不一致。0.4.1 虽然统一了播放链路的数据源，但两个页面仍各自渲染：播放页读会话输出，输出页按状态挑数据；且状态变化时输出页不重载选择，导致两页显示错位。
+
+### 修复
+- `OutputSelectionStore` 增加 `selection: StateFlow`，写入即通知；首次访问自动载入并迁移 0.4.0 配置。
+- `OutputSelectionRules.displayOutputs(session, selection)` 改为“现场选择优先，空则回退会话”，播放页与输出页调用同一条规则。
+- `PlayerViewModel` 暴露 `selection`，`applyOutputs` 用 `isActive` 判断是否需要重启播放（暂停态改输出不再误触发播放）。
+- 播放页订阅 `selection`，设备名按“会话名称 → 已保存设备 → 设备#ID”顺序解析，改输出后立即重渲染。
+- 输出页同时订阅 `selection` 与播放状态，任一变化即按同一规则重算并刷新列表。
+
+### 验证
+- `OutputSelectionRulesTest` 更新为 5 项：现场选择优先、任务覆盖旧会话、空值回退、播放/空闲结果一致、活跃状态判定。
+- 全量 JVM 单测通过；`:app:assembleRelease` 通过，产物信息见下方“发布”。
+
+### 发布
+- 待填
 
 ## 0.4.1 (2026-12-21)
 

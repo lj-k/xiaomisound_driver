@@ -21,7 +21,6 @@ import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.databinding.FragmentOutputBinding
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
 import com.radio.xiaomiapp.player.OutputSelectionRules
-import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.PlayerViewModel
 import kotlinx.coroutines.flow.combine
@@ -71,15 +70,13 @@ class OutputFragment : Fragment() {
         binding.btnSystemMiplay.setOnClickListener { openSystemMiPlay() }
         binding.btnBluetoothSettings.setOnClickListener { openBluetoothSettings() }
 
-        // 播放中显示真实会话输出；其余状态显示现场选择，
-        // 避免定时任务结束后仍停留在任务那套设备上
+        // 与播放页使用同一条展示规则：现场选择优先，保证两页一致
         val state = PlayerStateHolder.state.value
         val sessionTargets = state.outputs.map {
             OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
         }
-        val selection = OutputSelectionStore.outputs(requireContext())
         loadSelection(
-            OutputSelectionRules.displayOutputs(state.status, sessionTargets, selection)
+            OutputSelectionRules.displayOutputs(sessionTargets, viewModel.selection.value)
                 .ifEmpty { OutputTarget.single(null) }
         )
         observe()
@@ -88,17 +85,24 @@ class OutputFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        syncSelectionFromStore()
+        syncFromSources()
     }
 
-    /** 现场选择被定时任务或播放页改过时，回到本页同步界面 */
-    private fun syncSelectionFromStore() {
+    /** 播放页或定时任务改了输出后，回到本页与当前页都立即同步 */
+    private fun syncFromSources() {
         if (!isAdded || _binding == null) return
-        if (OutputSelectionRules.isActive(PlayerStateHolder.state.value.status)) return
-        val selection = OutputSelectionStore.outputs(requireContext())
-        if (selection.isEmpty()) return
-        if (OutputTarget.encode(selection) == appliedSpec) return
-        loadSelection(selection)
+        val state = PlayerStateHolder.state.value
+        val sessionTargets = state.outputs.map {
+            OutputTarget(it.deviceId.takeIf { id -> id > 0 }, it.channels, it.localRoute)
+        }
+        val shown = OutputSelectionRules.displayOutputs(sessionTargets, viewModel.selection.value)
+        if (shown.isEmpty()) return
+        val spec = OutputTarget.encode(shown)
+        if (spec == appliedSpec) {
+            updateSummary()
+            return
+        }
+        loadSelection(shown)
         rebuild()
     }
 
@@ -135,7 +139,12 @@ class OutputFragment : Fragment() {
                 }
                 launch {
                     PlayerStateHolder.state.collect {
-                        updateSummary()
+                        syncFromSources()
+                    }
+                }
+                launch {
+                    viewModel.selection.collect {
+                        syncFromSources()
                     }
                 }
             }

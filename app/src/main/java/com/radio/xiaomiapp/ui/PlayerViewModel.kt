@@ -14,6 +14,7 @@ import com.radio.xiaomiapp.core.program.ProgramGuideFetcher
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
+import com.radio.xiaomiapp.player.OutputSelectionRules
 import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlaybackService
 import com.radio.xiaomiapp.player.PlaybackSessionStore
@@ -44,6 +45,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val stationRepository = app.stationRepository
 
     val state: StateFlow<PlayerStateHolder.State> = PlayerStateHolder.state
+
+    /** 现场输出选择：播放页与输出页共用同一数据源，改一处两处同步 */
+    val selection: StateFlow<List<OutputTarget>> = OutputSelectionStore.selection
     val devices: StateFlow<List<SpeakerDevice>> = speakerRepository.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val defaultDevice: StateFlow<SpeakerDevice?> = speakerRepository.observeDefault()
@@ -81,6 +85,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var guideFetchToken = 0
 
     init {
+        OutputSelectionStore.ensureLoaded(app)
         // 跟随当前播放电台加载完整信息（介绍、节目单地址）
         viewModelScope.launch {
             state.map { it.stationId }.distinctUntilChanged().collectLatest { stationId ->
@@ -191,9 +196,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val normalized = OutputSelectionStore.set(getApplication(), outputs)
         val current = PlayerStateHolder.state.value
-        val playing = current.stationId > 0 &&
-            current.status != PlayerStateHolder.Status.IDLE &&
-            current.status != PlayerStateHolder.Status.ERROR
+        val playing = current.stationId > 0 && OutputSelectionRules.isActive(current.status)
         if (playing) {
             PlaybackService.play(getApplication(), current.stationId, normalized, current.volume)
             _message.value = "已切换 ${normalized.size} 个输出设备"
