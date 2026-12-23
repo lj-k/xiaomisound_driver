@@ -58,6 +58,8 @@ class TimeshiftRelay(private val context: Context) {
 
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    /** accept 失败日志节流：同一错误 10 秒内只记一次，避免刷爆日志 */
+    private var lastAcceptErrorAtMs = 0L
     private var recordJob: Job? = null
     private var file: File? = null
     private var writeRaf: RandomAccessFile? = null
@@ -287,8 +289,18 @@ class TimeshiftRelay(private val context: Context) {
                 socket.accept()
             } catch (e: Exception) {
                 if (!running || gen != generation) break
-                // 避免 accept 持续失败时形成无日志的忙循环
-                AppLog.w(TAG, "预缓冲监听异常：${e.message}")
+                // 监听 socket 已关闭说明 relay 正在停止，直接退出，不再空转刷日志
+                if (socket.isClosed ||
+                    (e is java.net.SocketException && e.message?.contains("Socket closed") == true)
+                ) {
+                    AppLog.i(TAG, "预缓冲监听已关闭，退出 accept 循环")
+                    break
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastAcceptErrorAtMs >= 10_000) {
+                    lastAcceptErrorAtMs = now
+                    AppLog.w(TAG, "预缓冲监听异常：${e.message}（同类错误 10 秒内只记一次）")
+                }
                 delay(500)
                 continue
             }

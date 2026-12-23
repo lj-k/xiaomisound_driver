@@ -24,6 +24,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import com.radio.xiaomiapp.R
 import com.radio.xiaomiapp.RadioApplication
@@ -535,6 +536,7 @@ class PlaybackService : Service() {
                 "预缓冲已录=${relay?.bufferedBytes() ?: 0} 字节 延迟≈${relay?.delaySeconds() ?: 0} 秒" +
                 " 预缓冲电台=$timeshiftStationId"
         )
+        AudioDiagnostics.log(this, TAG, localPlayer, "定期检查")
     }
 
     private fun checkStall() {
@@ -624,12 +626,29 @@ class PlaybackService : Service() {
 
         // 每次真正起播都把本次输出写回现场选择：
         // 手动播放写入用户选择，定时任务写入任务配置，播放页/输出页此后读取同一份数据
-        val targets = OutputSelectionStore.set(this, requestedOutputs, origin)
+        val matrixEnabled = PlaybackSettings.isMatrixEnabled(this)
+        val allTargets = OutputSelectionStore.set(this, requestedOutputs, origin)
+        val targets = OutputSelectionRules.effectiveTargets(allTargets, matrixEnabled)
+        val singleMode = !matrixEnabled
+        if (singleMode) {
+            // 单设备模式把现场选择一并收敛，避免页面显示 4 台却只播 1 台
+            if (allTargets.size > targets.size) {
+                OutputSelectionStore.set(this, targets, origin)
+            }
+            AppLog.i(
+                TAG,
+                "单设备直出模式（矩阵已关闭）：使用 " +
+                    targets.joinToString { "${it.deviceId ?: "本地"}:${it.channels.id}" } +
+                    "，忽略其余 ${(allTargets.size - targets.size).coerceAtLeast(0)} 个输出"
+            )
+        }
 
         playJob = scope.launch {
             try {
                 stopEngines()
                 activeOutputs = targets
+                // 起播前先记录系统侧音量与路由，便于区分“没解出音频”和“音量/路由不对”
+                AudioDiagnostics.log(this@PlaybackService, TAG, null, "播放请求")
                 PlayerStateHolder.update {
                     it.copy(
                         stationId = stationId,
@@ -761,12 +780,14 @@ class PlaybackService : Service() {
                         )
                     }
                     if (miPlayOutputs.isNotEmpty()) {
-                        // 妙播矩阵建链易受瞬时故障影响（Broken pipe、RTSP 握手中断等），最多尝试 3 次
+                        // 妙播矩阵建链易受瞬时故障影响（Broken pipe、RTSP 握手中断等），最多尝试 3 次；
+                        // 单设备模式下只试 1 次，快速失败并回退手机扬声器
                         val castDeviceNames = miPlayOutputs.joinToString("、") { it.first.name }
+                        val maxAttempts = if (singleMode) 1 else MiPlayRetryPolicy.MAX_ATTEMPTS
                         var attempt = 1
                         var castSucceeded = false
                         var lastMessage = "未知错误"
-                        while (attempt <= MiPlayRetryPolicy.MAX_ATTEMPTS && !castSucceeded) {
+                        while (attempt <= maxAttempts && !castSucceeded) {
                             val waitMs = MiPlayRetryPolicy.delayBeforeAttemptMs(attempt)
                             if (waitMs > 0) delay(waitMs)
                             if (currentSession != sessionId) {
@@ -776,7 +797,7 @@ class PlaybackService : Service() {
                             }
                             AppLog.i(
                                 TAG,
-                                "妙播矩阵连接开始：第 $attempt/${MiPlayRetryPolicy.MAX_ATTEMPTS} 次，" +
+                                "妙播矩阵连接开始：第 $attempt/$maxAttempts 次，" +
                                     "设备=$castDeviceNames（共 ${miPlayOutputs.size} 台）"
                             )
                             val engine = MiPlayEngine(this@PlaybackService)
@@ -819,7 +840,7 @@ class PlaybackService : Service() {
                                 )
                                 engine.stop()
                                 miPlayEngine = null
-                                if (MiPlayRetryPolicy.shouldRetry(attempt)) {
+                                if (MiPlayRetryPolicy.shouldRetry(attempt) && attempt < maxAttempts) {
                                     AppLog.i(
                                         TAG,
                                         "将在 ${MiPlayRetryPolicy.delayBeforeAttemptMs(attempt + 1)}ms 后重试妙播连接"
@@ -836,6 +857,18 @@ class PlaybackService : Service() {
                             AppLog.w(TAG, "已屏蔽妙播设备：$failedNames（$lastMessage）")
                         }
                     }
+                }
+
+                if (started.isEmpty() && singleMode && localTarget == null) {
+                    // 单设备模式优先保证“能出声”：远端设备失败直接回退本机扬声器
+                    val detail = errors.joinToString("；").ifBlank { "连接失败" }
+                    AppLog.w(TAG, "单设备模式：输出连接失败（$detail），自动回退手机扬声器")
+                    stopEngines()
+                    scope.launch {
+                        delay(120)
+                        startPlayback(stationId, OutputTarget.single(null), useTimeshift = false)
+                    }
+                    return@launch
                 }
 
                 if (started.isEmpty()) {
@@ -981,6 +1014,8 @@ class PlaybackService : Service() {
                                     "${SystemClock.elapsedRealtime() - playbackRequestedAtMs}ms" +
                                     "（预缓冲流=$timeshiftStream）"
                             )
+                            // 首音就绪时把音量、路由、轨道一次性落盘，便于判断“状态在播但没声音”
+                            AudioDiagnostics.log(this@PlaybackService, TAG, player, "首音就绪")
                         }
                         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.PLAYING) }
                         updateNotification(station.name, "播放中")
@@ -1001,8 +1036,22 @@ class PlaybackService : Service() {
                 }
             }
 
-            override fun onPlayerError(error: PlaybackException) {
+            override fun onTracksChanged(tracks: Tracks) {
                 if (currentSession != sessionId) return
+                // 轨道列表能直接回答“到底有没有解出音频轨”
+                AudioDiagnostics.log(this@PlaybackService, TAG, player, "轨道变化")
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                AppLog.i(TAG, "音频会话建立：sessionId=$audioSessionId")
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (currentSession != sessionId) return
+                AppLog.i(TAG, "isPlaying=$isPlaying 预缓冲流=$timeshiftStream")
+            }
+
+            override fun onPlayerError(error: PlaybackException) {                if (currentSession != sessionId) return
                 if (timeshiftStream) {
                     // 延迟流出错同样切回实时流，避免停在 ERROR
                     AppLog.w(TAG, "预缓冲延迟流出错（${error.errorCodeName}），切换实时流")
@@ -1025,6 +1074,12 @@ class PlaybackService : Service() {
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
         player.play()
+        AppLog.i(
+            TAG,
+            "本地播放器已启动：音量=${if (localSelected) volume else 0} 声道=${localChannels?.id ?: "无"}" +
+                " 路由=${localRoute.label} 地址=$url"
+        )
+        AudioDiagnostics.log(this, TAG, player, "播放器创建")
         return player
     }
 
@@ -1248,6 +1303,10 @@ class PlaybackService : Service() {
         dlnaClients.values.forEach { client ->
             scope.launch(Dispatchers.IO) { runCatching { client.setVolume(volume) } }
         }
+        AppLog.i(
+            TAG,
+            "设置音量=$volume 本地输出=$localOutputActive 播放器音量=${localPlayer?.volume ?: -1f}"
+        )
     }
 
     private fun stopPlayback(notify: Boolean) {

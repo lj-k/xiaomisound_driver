@@ -157,6 +157,8 @@
     <string name="output_system_miplay">系统小米妙播</string>
     <string name="output_no_devices_hint">未保存音箱；可先扫描局域网</string>
     <string name="output_current">当前输出</string>
+    <string name="output_matrix_switch">矩阵播放（多设备同时输出）</string>
+    <string name="output_matrix_off">已关闭矩阵：每次只向一个设备输出，失败自动回退手机扬声器</string>
 
     <!-- 定时 -->
     <string name="schedule_title">定时</string>

@@ -49,6 +49,25 @@ class OutputSelectionRulesTest {
     }
 
     @Test
+    fun `矩阵开启时全部输出生效`() {
+        val effective = OutputSelectionRules.effectiveTargets(scheduled, matrixEnabled = true)
+        assertEquals(OutputTarget.encode(scheduled), OutputTarget.encode(effective))
+    }
+
+    @Test
+    fun `矩阵关闭时只保留第一个输出`() {
+        val effective = OutputSelectionRules.effectiveTargets(scheduled, matrixEnabled = false)
+        assertEquals(1, effective.size)
+        assertEquals(scheduled.first().deviceId, effective.first().deviceId)
+    }
+
+    @Test
+    fun `单设备模式保留本地扬声器`() {
+        val effective = OutputSelectionRules.effectiveTargets(bluetooth, matrixEnabled = false)
+        assertEquals(OutputTarget.encode(bluetooth), OutputTarget.encode(effective))
+    }
+
+    @Test
     fun `仅连接中缓冲中播放中视为活跃`() {
         assertTrue(OutputSelectionRules.isActive(PlayerStateHolder.Status.CONNECTING))
         assertTrue(OutputSelectionRules.isActive(PlayerStateHolder.Status.BUFFERING))

@@ -24,4 +24,13 @@ object OutputSelectionRules {
         sessionOutputs: List<OutputTarget>,
         selection: List<OutputTarget>
     ): List<OutputTarget> = selection.ifEmpty { sessionOutputs }
+
+    /**
+     * 实际参与播放的输出：
+     * 矩阵开启时全部生效；矩阵关闭时只取第一个，形成单设备直出。
+     */
+    fun effectiveTargets(
+        requested: List<OutputTarget>,
+        matrixEnabled: Boolean
+    ): List<OutputTarget> = if (matrixEnabled) requested else requested.take(1)
 }

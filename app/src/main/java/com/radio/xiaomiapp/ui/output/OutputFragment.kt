@@ -20,7 +20,9 @@ import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.databinding.FragmentOutputBinding
 import com.radio.xiaomiapp.discovery.SpeakerDiscovery
+import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.player.OutputSelectionRules
+import com.radio.xiaomiapp.player.PlaybackSettings
 import com.radio.xiaomiapp.player.PlayerStateHolder
 import com.radio.xiaomiapp.ui.PlayerViewModel
 import kotlinx.coroutines.flow.combine
@@ -69,6 +71,9 @@ class OutputFragment : Fragment() {
         binding.btnManual.setOnClickListener { showManualDialog() }
         binding.btnSystemMiplay.setOnClickListener { openSystemMiPlay() }
         binding.btnBluetoothSettings.setOnClickListener { openBluetoothSettings() }
+
+        binding.switchMatrix.isChecked = PlaybackSettings.isMatrixEnabled(requireContext())
+        binding.switchMatrix.setOnCheckedChangeListener { _, checked -> onMatrixToggled(checked) }
 
         // 与播放页使用同一条展示规则：现场选择优先，保证两页一致
         val state = PlayerStateHolder.state.value
@@ -231,6 +236,25 @@ class OutputFragment : Fragment() {
         return name.contains("小爱") || name.contains("xiaomi", true) || name.contains("redmi", true)
     }
 
+    /** 矩阵开关：关闭后只保留一个输出，播放侧也按单设备直出 */
+    private fun onMatrixToggled(enabled: Boolean) {
+        PlaybackSettings.setMatrixEnabled(requireContext(), enabled)
+        AppLog.i(
+            "OutputFragment",
+            "矩阵播放已${if (enabled) "开启" else "关闭（单设备直出，失败回退手机扬声器）"}"
+        )
+        if (!enabled && selectedKeys.size > 1) {
+            val keep = selectedKeys.first()
+            selectedKeys.clear()
+            selectedKeys += keep
+            Toast.makeText(requireContext(), getString(R.string.output_matrix_off), Toast.LENGTH_LONG)
+                .show()
+            applySelection()
+            return
+        }
+        rebuild()
+    }
+
     private fun toggle(item: OutputItem, checked: Boolean) {
         val key = item.key()
         if (checked) {
@@ -239,6 +263,8 @@ class OutputFragment : Fragment() {
                     setOf(LocalRoute.SPEAKER, LocalRoute.EARPIECE, LocalRoute.BLUETOOTH)
                 )
             }
+            // 单设备模式：选中新设备即替换旧选择
+            if (!PlaybackSettings.isMatrixEnabled(requireContext())) selectedKeys.clear()
             selectedKeys += key
         } else {
             if (selectedKeys.size <= 1 && selectedKeys.contains(key)) {
