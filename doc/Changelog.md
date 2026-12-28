@@ -19,6 +19,9 @@
 - 产物内 `classes.dex` 只引用 `com.google.android.material.switchmaterial.SwitchMaterial`，不含 `materialswitch.MaterialSwitch`。
 - 待真机确认：点击底部“输出”标签进入输出页不再闪退。
 
+### 发布
+- GitHub Release：https://github.com/lj-k/xiaomisound_driver/releases/tag/v0.4.4（资产 `app-release.apk`，3,895,321 字节）
+
 ## 0.4.3 (2026-12-23)
 
 ### 需求
