@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 输出标签页：本机/小米/DLNA/蓝牙矩阵输出与扫描 版本：0.01 -->
+<!-- 输出标签页：本机/小米/DLNA/蓝牙矩阵输出与扫描 版本：0.4.4 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -49,15 +49,32 @@
             app:strokeColor="@color/divider" />
     </LinearLayout>
 
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/switch_matrix"
+    <!-- 使用 M2 的 SwitchMaterial：当前主题为 MaterialComponents（M2）。
+         MaterialSwitch 的 M3 样式在本主题下会在测量阶段以空 CharSequence 构建
+         StaticLayout 而崩溃，故改用与定时页一致的 SwitchMaterial，并显式关闭开关内部文字。
+         标签由独立 TextView 承担（SwitchCompat 不渲染 android:text）。 -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:layout_marginTop="8dp"
-        android:text="@string/output_matrix_switch"
-        android:textColor="@color/text_primary"
-        android:textSize="13sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/output_matrix_switch"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switch_matrix"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:showText="false" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/tv_summary"

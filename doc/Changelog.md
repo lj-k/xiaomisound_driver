@@ -1,6 +1,23 @@
 # Changelog
 
-> 版本号：0.4.3
+> 版本号：0.4.4
+
+## 0.4.4 (2026-12-28)
+
+### 修复
+- 修复点击“输出”标签闪退：0.4.3 新增的 M3 `MaterialSwitch` 在 MaterialComponents（M2）主题下测量阶段以空 CharSequence 构建 `StaticLayout` 抛 NPE（`StaticLayout.<init>` → `SwitchCompat.onMeasure` → `LinearLayout.measureVertical`）
+- 输出页矩阵开关改用与定时页一致的 M2 `com.google.android.material.switchmaterial.SwitchMaterial`，并显式 `app:showText="false"`，不再构建开关内部文字布局
+- 矩阵开关标签改为独立 `TextView`（`SwitchCompat` 不渲染 `android:text`），避免关闭开关内部文字后标签丢失
+
+### 构建
+- versionCode=404 / versionName=0.4.4
+
+### 验证
+- `:app:testDebugUnitTest :app:assembleDebug` 通过；全量 JVM 单测 168 项通过（0 失败 / 0 跳过），与 0.4.3 基线一致。
+- `:app:assembleRelease` 通过；`app-release.apk` 3,895,321 字节，SHA-256 `ea61e8852079ce920fe3a93b8c8d3a747e5ae3a888a939634717290131df686b`。
+- `apksigner verify` 通过，证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`，与 0.4.3 同钥。
+- 产物内 `classes.dex` 只引用 `com.google.android.material.switchmaterial.SwitchMaterial`，不含 `materialswitch.MaterialSwitch`。
+- 待真机确认：点击底部“输出”标签进入输出页不再闪退。
 
 ## 0.4.3 (2026-12-23)
 
