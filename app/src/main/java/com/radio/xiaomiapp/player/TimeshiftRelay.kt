@@ -34,7 +34,9 @@ import kotlin.math.min
  *        录制侧按时测速率识别上游长期低速并强制重连，并周期输出录制统计。
  * 0.4.5：新增每 15 秒一次的预缓冲心跳日志，用相邻心跳的真实间隔识别进程被系统挂起，
  *        并为开播侧提供“已录秒数/实测码率”判断预缓冲是否足够。
- * 版本：0.4.5
+ * 0.4.6：码率实测窗口从 3 秒改为 15 秒并按 BitrateSmoother 限幅逼近，
+ *        避免服务器突发把发送节流抬高导致延迟流“快放”；暴露预缓冲目标秒数供开播判定。
+ * 版本：0.4.6
  */
 class TimeshiftRelay(private val context: Context) {
 
@@ -47,6 +49,8 @@ class TimeshiftRelay(private val context: Context) {
         private const val STATS_INTERVAL_MS = 30_000L
         /** 录制统计日志间隔 */
         private const val RECORD_STATS_INTERVAL_MS = 60_000L
+        /** 码率实测窗口：取 15 秒以摊平服务器突发，避免发送节流被带偏 */
+        private const val RATE_WINDOW_MS = 15_000L
         /** 心跳日志间隔：不依赖是否读到数据，用于识别进程被冻结 */
         private const val HEARTBEAT_INTERVAL_MS = 15_000L
         /** 心跳间隔超过该值即认定进程被挂起或调度长期延迟 */
@@ -77,6 +81,8 @@ class TimeshiftRelay(private val context: Context) {
     /** 最近一次已读位置，-1 表示当前没有客户端在读取 */
     @Volatile private var lastReadPosition: Long = -1L
     @Volatile private var capacityBytes: Long = 0L
+    /** 用户设定的预缓冲目标秒数，用于开播前判断已录数据是否够用 */
+    @Volatile private var targetSeconds: Long = 0L
     @Volatile private var window: TimeshiftWindow? = null
     @Volatile private var bytesPerSecond: Int = DEFAULT_BYTES_PER_SECOND
     /** 启动时的名义码率，用于判定上游速率是否过低 */
@@ -102,6 +108,9 @@ class TimeshiftRelay(private val context: Context) {
     /** 当前用于节流与估算的码率（B/s） */
     fun currentBytesPerSecond(): Int = bytesPerSecond
 
+    /** 用户设定的预缓冲目标秒数（任务配置的分钟数 × 60） */
+    fun targetSeconds(): Long = targetSeconds
+
     /** 当前延迟秒数：按最近一次已读位置计算；尚无客户端时按已录制量估算 */
     fun delaySeconds(): Long {
         val w = window ?: return 0L
@@ -118,6 +127,7 @@ class TimeshiftRelay(private val context: Context) {
             nominalBytesPerSecond = bytesPerSecond
             val capacity = TimeshiftWindow.capacityBytes(bufferMinutes, bytesPerSecond)
             capacityBytes = capacity
+            targetSeconds = bufferMinutes.coerceAtLeast(0) * 60L
             window = TimeshiftWindow(capacity, bytesPerSecond)
             val temp = File(context.cacheDir, "timeshift-${System.currentTimeMillis()}.buf")
             file = temp
@@ -174,6 +184,7 @@ class TimeshiftRelay(private val context: Context) {
             writePosition = 0
             lastReadPosition = -1L
             capacityBytes = 0
+            targetSeconds = 0L
             window = null
             starvingSince = 0L
         }
@@ -210,11 +221,14 @@ class TimeshiftRelay(private val context: Context) {
                         } else {
                             val input = BufferedInputStream(body.byteStream())
                             val buffer = ByteArray(16 * 1024)
-                            var lastRateUpdate = System.currentTimeMillis()
-                            var bytesSinceRate = 0L
+                            // 码率按 15 秒窗口平滑：服务器突发（一次吐出十几秒缓冲）会把
+                            // 3 秒窗口的实测值抬高到 1.5 倍，直接覆盖会让延迟流快放、提前耗尽
+                            var rateWindowStart = System.currentTimeMillis()
+                            var bytesInWindow = 0L
+                            val smoother = BitrateSmoother(bytesPerSecond)
                             // 本次连接的上游速率监控：识别“缓慢滴流”的上游
                             val rateMonitor = UpstreamRateMonitor()
-                            var lastStatsMs = lastRateUpdate
+                            var lastStatsMs = rateWindowStart
                             var segmentBytes = 0L
                             while (running && gen == generation && scope.isActive) {
                                 val read = input.read(buffer)
@@ -225,19 +239,26 @@ class TimeshiftRelay(private val context: Context) {
                                 if (read == 0) continue
                                 gotData = true
                                 synchronized(this) { writeRing(buffer, read) }
-                                bytesSinceRate += read
+                                bytesInWindow += read
                                 segmentBytes += read
                                 val now = System.currentTimeMillis()
                                 rateMonitor.onBytes(read, now)
-                                if (now - lastRateUpdate >= 3000) {
-                                    val measured = (bytesSinceRate * 1000 / max(1, now - lastRateUpdate)).toInt()
-                                    if (measured > 4000) {
-                                        bytesPerSecond = measured
+                                if (now - rateWindowStart >= RATE_WINDOW_MS) {
+                                    val elapsed = max(1L, now - rateWindowStart)
+                                    val measured = (bytesInWindow * 1000 / elapsed).toInt()
+                                    val updated = smoother.next(measured)
+                                    if (updated != bytesPerSecond) {
+                                        AppLog.i(
+                                            TAG,
+                                            "预缓冲码率更新 ${bytesPerSecond} → $updated B/s" +
+                                                "（${elapsed}ms 实测 $measured）"
+                                        )
+                                        bytesPerSecond = updated
                                         // 容量在会话内固定，仅更新码率用于延迟估算与发送节流
-                                        window = TimeshiftWindow(capacityBytes, measured)
+                                        window = TimeshiftWindow(capacityBytes, updated)
                                     }
-                                    lastRateUpdate = now
-                                    bytesSinceRate = 0
+                                    rateWindowStart = now
+                                    bytesInWindow = 0L
                                 }
                                 val windowRate = rateMonitor.measuredBytesPerSecond(now)
                                 if (rateMonitor.shouldReconnect(now, nominalBytesPerSecond)) {

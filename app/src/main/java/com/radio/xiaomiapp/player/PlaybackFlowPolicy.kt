@@ -6,7 +6,8 @@ import kotlin.math.max
  * 播放数据流策略：延迟流发送节流、上游速率监控与引擎就绪后的状态判定，
  * 均为纯 Kotlin 逻辑便于单测。
  * 0.4.5：新增 TimeshiftAdequacy，判定预缓冲数据是否够用（不足则改走实时流）。
- * 版本：0.4.5
+ * 0.4.6：TimeshiftAdequacy 改为按预缓冲目标 50% 计算；新增 BitrateSmoother 抑制突发导致的码率高估。
+ * 版本：0.4.6
  */
 
 /**
@@ -108,6 +109,43 @@ object PlaybackStatusResolver {
  */
 object TimeshiftAdequacy {
 
+    /**
+     * 使用延迟流所需的最少已录秒数：取“预缓冲目标的 50%”与下限 60 秒的较大者。
+     * 例：10 分钟预缓冲要求 300 秒；2 分钟预缓冲仍只要求 60 秒。
+     */
+    fun requiredSeconds(targetSeconds: Long, minSeconds: Long = 60L): Long =
+        max(minSeconds, targetSeconds / 2)
+
     fun canUseDelayedStream(bufferedSeconds: Long, minSeconds: Long): Boolean =
         bufferedSeconds >= minSeconds
+}
+
+/**
+ * 发送节流码率平滑：录制侧每 3 秒的实测速率会被服务器突发抬高，
+ * 直接覆盖会让延迟流“快放”、提前耗尽。这里按窗口实测值限幅逼近，
+ * 单次最多变化 maxStepPercent%，并忽略低于下限的读数。
+ */
+class BitrateSmoother(
+    initialBytesPerSecond: Int,
+    private val minBytesPerSecond: Int = 4_000,
+    private val maxStepPercent: Int = 20
+) {
+
+    private var current: Int = initialBytesPerSecond
+
+    val bytesPerSecond: Int
+        get() = current
+
+    /** 用一次窗口实测值更新码率，返回限幅后的新码率 */
+    fun next(measuredBytesPerSecond: Int): Int {
+        if (measuredBytesPerSecond <= minBytesPerSecond) return current
+        val lower = max(minBytesPerSecond, current * (100 - maxStepPercent) / 100)
+        val upper = current * (100 + maxStepPercent) / 100
+        current = measuredBytesPerSecond.coerceIn(lower, upper)
+        return current
+    }
+
+    fun reset(initialBytesPerSecond: Int) {
+        current = initialBytesPerSecond
+    }
 }

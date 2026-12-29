@@ -1,6 +1,28 @@
 # Changelog
 
-> 版本号：0.4.5
+> 版本号：0.4.6
+
+## 0.4.6 (2026-12-29)
+
+### 问题
+0.4.5 发布后的链路模拟测试（[TimeshiftPipelineSimulationTest](app/src/test/java/com/radio/xiaomiapp/player/TimeshiftPipelineSimulationTest.kt)）暴露两处遗留缺陷：
+
+- 开播只看“已录 ≥ 60 秒”。冻结后若上游在 07:38:07~07:40:00 恢复，到点已录 171 秒仍会启用延迟流，按 6000 B/s 只够播 171 秒，07:42:51 再次耗尽切流。
+- 录制侧每 3 秒无条件把码率覆盖为实测值。上游实测 60 秒吐出 81 秒音频（服务器突发），3 秒窗口实测可达 9168 B/s（真实 6000 B/s），发送节流被抬高后快放 1.5 倍，延迟被系统性吃掉。
+
+### 变更
+- `TimeshiftAdequacy.requiredSeconds(targetSeconds, minSeconds=60)`：阈值改为“预缓冲目标 50%”，10 分钟任务要求 300 秒、2 分钟任务仍为 60 秒。
+- `BitrateSmoother`：码率按窗口实测值限幅逼近，单次最多 ±20%，忽略 ≤4000 B/s 的读数。
+- `TimeshiftRelay`：码率实测窗口 3 秒 → 15 秒并接入 `BitrateSmoother`，每次更新记录“预缓冲码率更新 X → Y（窗口 ms 实测 Z）”；新增 `targetSeconds()`。
+- `PlaybackService`：开播判定改用半目标阈值，日志补“目标 N 秒，要求至少 M 秒”。
+
+### 构建
+- versionCode=406 / versionName=0.4.6
+
+### 验证
+- 全量 JVM 单测 179 项通过（0 失败 / 0 跳过）：新增 `requiredSeconds` 2 项、`BitrateSmoother` 2 项，模拟测试改为断言半目标阈值。
+- `:app:assembleRelease` 通过；`app-release.apk` 3,896,785 字节，SHA-256 `4055cdd3b034b95ca5e109d031e652383e7670c057f093bbd2998502f2b84140`。
+- `aapt2 dump badging`：`versionCode='406' versionName='0.4.6'`；`apksigner verify` 证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`（与 0.4.5 同钥）。
 
 ## 0.4.5 (2026-12-29)
 

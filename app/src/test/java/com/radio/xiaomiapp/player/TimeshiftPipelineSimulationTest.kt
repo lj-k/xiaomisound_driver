@@ -15,7 +15,7 @@ import kotlin.math.min
  * - 名义码率 6000 B/s（实测该台为恒定 48kbps MP3，帧解析 3100 帧/81 秒）
  * - 容量 4,320,000 字节、窗口 720 秒
  * - 07:38:01 写入位置 151,249；07:38:07 写入位置 306,730（进程被冻结后解冻）
- * 版本：0.01
+ * 版本：0.02
  */
 class TimeshiftPipelineSimulationTest {
 
@@ -60,19 +60,23 @@ class TimeshiftPipelineSimulationTest {
 
     /**
      * 关键回归：冻结后若上游在 07:38:07~07:40:00 恢复正常（6000 B/s），
-     * 到点开播时已录 171 秒 > 60 秒阈值，0.4.5 仍会启用延迟流，
-     * 但这份缓冲只够播 171 秒，07:42:51 就会耗尽并再次“缓冲中”。
+     * 到点开播时已录 171 秒。0.4.5 的 60 秒阈值会让它启用延迟流并在 07:42:51 耗尽，
+     * 0.4.6 改为“预缓冲目标 50%（10 分钟任务=300 秒）”，此时应回退实时流。
      */
     @Test
-    fun sixtySecondThresholdStillLetsBufferRunDryAfterStart() {
+    fun halfTargetThresholdRejectsPartiallyFilledBuffer() {
         val atStart = RECOVERED_WRITTEN + 120L * BPS // 07:38:07 → 07:40:00 共 120 秒
         val readySeconds = atStart / BPS
         assertEquals(171L, readySeconds)
-        assertTrue(TimeshiftAdequacy.canUseDelayedStream(readySeconds, MIN_READY_SECONDS))
-        // 缓冲只覆盖任务的 171 秒，远小于 10 分钟预缓冲目标
-        assertTrue(readySeconds < MINUTES * 60L)
-        // 按 6000 B/s 发送，开播后 171 秒（07:42:51）迟到流耗尽，需要切实时流
+        // 这份缓冲按 6000 B/s 只能播 171 秒，即 07:42:51 断流
         assertEquals(171L, window.delayMs(atStart, 0L) / 1000L)
+
+        val required = TimeshiftAdequacy.requiredSeconds(MINUTES * 60L, MIN_READY_SECONDS)
+        assertEquals(300L, required)
+        assertFalse(TimeshiftAdequacy.canUseDelayedStream(readySeconds, required))
+        // 只有录满预缓冲目标一半以上才使用延迟流
+        assertTrue(TimeshiftAdequacy.canUseDelayedStream(300L, required))
+        assertTrue(TimeshiftAdequacy.canUseDelayedStream(MINUTES * 60L, required))
     }
 
     // ============ 场景 3：慢速滴流上游是否会触发“速率过低”重连 ============

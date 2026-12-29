@@ -64,7 +64,8 @@ import kotlinx.coroutines.withContext
  * 0.4.0：定时开播支持音量渐进（从 0 线性升到任务音量），暂停/停止/切台/手动调音量时取消。
  * 0.4.5：预缓冲期间增加 Wi-Fi 高性能锁；开播前校验已录时长，不足 60 秒改走实时流，
  *        避免被系统冻结后只剩几十秒缓冲、开播即“缓冲中”。
- * 版本：0.4.5
+ * 0.4.6：开播判定改为“预缓冲目标 50%（不低于 60 秒）”，避免带着一两百秒缓冲开播后很快耗尽。
+ * 版本：0.4.6
  */
 class PlaybackService : Service() {
 
@@ -82,7 +83,7 @@ class PlaybackService : Service() {
         private const val STALL_MAX_RECOVERIES = 2
         /** 渐进期间 DLNA 音量下发最小间隔，避免每步都发 SOAP */
         private const val FADE_DLNA_PUSH_INTERVAL_MS = 2_000L
-        /** 使用延迟流所需的最少已录音频秒数，低于此值改走实时流 */
+        /** 使用延迟流的秒数下限；实际阈值取“预缓冲目标 50%”与该值的较大者 */
         private const val MIN_TIMESHIFT_SECONDS = 60L
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
@@ -637,16 +638,19 @@ class PlaybackService : Service() {
         val relayState = timeshift
         val relaySameStation = relayState != null && timeshiftStationId == stationId
         val bufferedSeconds = if (relaySameStation) relayState!!.bufferedSeconds() else 0L
-        // 预缓冲被系统冻结时可能只录到几十秒数据，延迟流会立刻放空并卡在缓冲中；
-        // 这种情况下改用实时流，至少不会“开了就断”。
-        val bufferEnough = TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds, MIN_TIMESHIFT_SECONDS)
+        // 预缓冲被系统冻结时可能只录到几十秒数据，延迟流会立刻放空并卡在缓冲中。
+        // 要求至少达到任务预缓冲目标的一半（10 分钟任务需 300 秒），
+        // 只有几十秒/一两百秒时宁可走实时流，避免开播两三分钟后又断。
+        val relayTargetSeconds = if (relaySameStation) relayState!!.targetSeconds() else 0L
+        val requiredSeconds = TimeshiftAdequacy.requiredSeconds(relayTargetSeconds, MIN_TIMESHIFT_SECONDS)
+        val bufferEnough = TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds, requiredSeconds)
         val canUseTimeshift = useTimeshift && relayState != null && relayState.isReady &&
             relaySameStation && bufferEnough
         if (useTimeshift && relaySameStation && !bufferEnough) {
             AppLog.w(
                 TAG,
                 "预缓冲数据不足（已录 ${relayState?.bufferedBytes() ?: 0} 字节≈$bufferedSeconds 秒，" +
-                    "要求至少 $MIN_TIMESHIFT_SECONDS 秒），改用实时流"
+                    "目标 $relayTargetSeconds 秒，要求至少 $requiredSeconds 秒），改用实时流"
             )
         }
         if (!canUseTimeshift) {

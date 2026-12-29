@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * 播放数据流策略单元测试：发送节流、上游速率监控、播放状态判定与延迟流可用性
- * 版本：0.4.5
+ * 版本：0.4.6
  */
 class PlaybackFlowPolicyTest {
 
@@ -150,5 +150,34 @@ class PlaybackFlowPolicyTest {
     fun timeshiftAdequacy_enoughBufferUsesDelayedStream() {
         assertTrue(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 60, minSeconds = 60))
         assertTrue(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 600, minSeconds = 60))
+    }
+
+    @Test
+    fun timeshiftAdequacy_requiredSecondsIsHalfOfTarget() {
+        // 10 分钟预缓冲：要求 300 秒；2 分钟预缓冲：仍只要求下限 60 秒
+        assertEquals(300L, TimeshiftAdequacy.requiredSeconds(targetSeconds = 600))
+        assertEquals(60L, TimeshiftAdequacy.requiredSeconds(targetSeconds = 120))
+        assertEquals(60L, TimeshiftAdequacy.requiredSeconds(targetSeconds = 0))
+        // 冻结后恢复到 171 秒仍不够 10 分钟任务的一半
+        val required = TimeshiftAdequacy.requiredSeconds(targetSeconds = 600)
+        assertFalse(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 171, minSeconds = required))
+    }
+
+    // ============ BitrateSmoother ============
+
+    @Test
+    fun bitrateSmoother_limitsBurstUpswing() {
+        val smoother = BitrateSmoother(initialBytesPerSecond = 6000)
+        // 服务器突发实测 9168 B/s，只允许上调 20% → 7200
+        assertEquals(7200, smoother.next(9168))
+        assertEquals(7200, smoother.bytesPerSecond)
+    }
+
+    @Test
+    fun bitrateSmoother_ignoresTooLowReadings() {
+        val smoother = BitrateSmoother(initialBytesPerSecond = 6000)
+        assertEquals(6000, smoother.next(3000))  // 低于 4000 B/s 下限，忽略
+        assertEquals(6000, smoother.next(4000))  // 恰好等于下限也忽略
+        assertEquals(5000, smoother.next(5000))  // 正常读数按实测逼近，受 4800~7200 限幅
     }
 }
