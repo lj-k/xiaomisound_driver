@@ -23,6 +23,7 @@
 - `aapt2 dump badging`：`versionCode='405' versionName='0.4.5'`，targetSdk 36。
 - `apksigner verify`：证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`，与 0.4.4 同钥，可直接覆盖安装。
 - 待真机确认：锁屏过夜后日志应出现连续 15 秒“预缓冲心跳”；若仍出现“心跳间隔=…比设定多出…”则说明系统仍在冻结后台，需把省电策略改为“无限制”。
+- 发布后补充链路模拟测试 `TimeshiftPipelineSimulationTest` 6 项（重放冻结时间线、慢速滴流、码率偏差、环形回绕），全量单测 176 项通过（0 失败 / 0 跳过）；模拟同时暴露“60 秒阈值偏松”和“3 秒实测码率被服务器突发抬高”两处遗留问题，待下个版本处理。
 
 ### 发布
 - GitHub Release：https://github.com/lj-k/xiaomisound_driver/releases/tag/v0.4.5（资产 `app-release.apk`，3,896,553 字节）
