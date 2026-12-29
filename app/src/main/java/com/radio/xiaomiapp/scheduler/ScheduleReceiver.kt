@@ -7,6 +7,8 @@ import android.os.PowerManager
 import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.OutputTarget
+import com.radio.xiaomiapp.core.util.DeviceDiagnostics
+import com.radio.xiaomiapp.core.util.TimeUtils
 import com.radio.xiaomiapp.data.entity.ScheduleTask
 import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.player.PlaybackService
@@ -80,6 +82,13 @@ class ScheduleReceiver : BroadcastReceiver() {
             app.scheduleRepository.setLastResult(taskId, "未启用预缓冲：${station.name}")
             return
         }
+        AppLog.i(
+            "ScheduleReceiver",
+            "[调度] 预缓冲触发 任务 $taskId 计划开始=${task.startTime} " +
+                "实际=${TimeUtils.formatDateTime(System.currentTimeMillis())} " +
+                "预缓冲=${minutes}分钟 电台=${station.name} " +
+                "环境=${DeviceDiagnostics.snapshot(context)}"
+        )
         app.scheduleScheduler.markPreload(taskId, station.id, current.volume)
         val started = PlaybackService.prepareTimeshift(
             context,
@@ -142,9 +151,12 @@ class ScheduleReceiver : BroadcastReceiver() {
             val taskFade = task.fadeInSeconds.coerceIn(0, 300)
             AppLog.i(
                 "ScheduleReceiver",
-                "任务 $taskId 触发播放 ${station.name} 任务输出=$taskSpec" +
+                "[调度] 到点触发 任务 $taskId 计划开始=${task.startTime} " +
+                    "实际=${TimeUtils.formatDateTime(System.currentTimeMillis())} " +
+                    "电台=${station.name} 任务输出=$taskSpec" +
                     " 音量=${task.volume} 预缓冲=${task.preloadMinutes}分钟 渐进=${taskFade}秒" +
-                    " 当前状态=${state.status}"
+                    " 重复=${task.repeatMode} 当前状态=${state.status}" +
+                    " 环境=${DeviceDiagnostics.snapshot(context)}"
             )
             val started = PlaybackService.play(
                 context,

@@ -34,6 +34,7 @@ import com.radio.xiaomiapp.casting.MiPlayPcmSink
 import com.radio.xiaomiapp.casting.MiPlayRenderersFactory
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.ChannelMode
+import com.radio.xiaomiapp.core.util.DeviceDiagnostics
 import com.radio.xiaomiapp.core.model.LocalRoute
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
@@ -300,7 +301,7 @@ class PlaybackService : Service() {
         stallJob?.cancel()
         stallJob = null
         playJob?.cancel()
-        stopTimeshift()
+        stopTimeshift("服务销毁")
         miPlayEngine?.stop()
         miPlayEngine = null
         releaseLocalPlayer()
@@ -433,7 +434,7 @@ class PlaybackService : Service() {
     private fun startTimeshiftPrepare(stationId: Long, deviceId: Long?, minutes: Int) {
         playJob?.cancel()
         stopEngines()
-        stopTimeshift()
+        stopTimeshift("开始新的预缓冲")
         playJob = scope.launch {
             try {
                 val app = application as RadioApplication
@@ -472,8 +473,8 @@ class PlaybackService : Service() {
         }
     }
 
-    private fun stopTimeshift() {
-        timeshift?.stop()
+    private fun stopTimeshift(reason: String = "调用方停止") {
+        timeshift?.stop(reason)
         timeshift = null
         timeshiftStationId = -1L
         releaseTimeshiftWakeLock()
@@ -662,7 +663,7 @@ class PlaybackService : Service() {
                         "当前电台=$stationId），回退实时流"
                 )
             }
-            stopTimeshift()
+            stopTimeshift("开播时预缓冲不可用，回退实时流")
         }
 
         // 每次真正起播都把本次输出写回现场选择：
@@ -716,8 +717,16 @@ class PlaybackService : Service() {
 
                 AppLog.i(
                     TAG,
-                    "播放 ${station.name} 输出=${targets.joinToString { "${it.deviceId ?: "本地"}:${it.channels.id}" }}" +
-                        " 来源=${origin.name}"
+                    "[播放] 请求 电台=${station.name} " +
+                        "输出=${targets.joinToString { "${it.deviceId ?: "本地"}:${it.channels.id}" }}" +
+                        " 来源=${origin.name} 矩阵=${if (singleMode) "关(单设备)" else "开"}" +
+                        " 音量=$targetVolume 渐进=${fadeInSeconds}s" +
+                        " 预缓冲=" + when {
+                            canUseTimeshift -> "延迟流(已录${bufferedSeconds}s/目标${relayTargetSeconds}s/要求${requiredSeconds}s)"
+                            useTimeshift -> "不足回退实时流(已录${bufferedSeconds}s/要求${requiredSeconds}s)"
+                            else -> "未使用"
+                        } +
+                        " 环境=${DeviceDiagnostics.snapshot(this@PlaybackService)}"
                 )
                 PlayerStateHolder.update {
                     it.copy(
@@ -731,8 +740,8 @@ class PlaybackService : Service() {
 
                 val timeshiftUrl = if (canUseTimeshift) relayState?.streamUrl() else null
                 if (canUseTimeshift && timeshiftUrl == null) {
-                    AppLog.w(TAG, "预缓冲地址不可用，回退实时流")
-                    stopTimeshift()
+                    AppLog.w(TAG, "[播放] 预缓冲地址不可用，回退实时流")
+                    stopTimeshift("预缓冲地址不可用")
                 }
                 val resolvedUrl = timeshiftUrl ?: withContext(Dispatchers.IO) {
                     PlaylistParser.resolvePlayableUrl(station.streamUrl)
@@ -741,8 +750,8 @@ class PlaybackService : Service() {
                 if (timeshiftUrl != null) {
                     AppLog.i(
                         TAG,
-                        "使用预缓冲延迟流 ${station.name}（已录 ${relayState?.bufferedBytes() ?: 0} 字节，" +
-                            "延迟约 ${relayState?.delaySeconds() ?: 0} 秒）"
+                        "[播放] 使用预缓冲延迟流 ${station.name}（已录 ${relayState?.bufferedBytes() ?: 0} 字节，" +
+                            "延迟约 ${relayState?.delaySeconds() ?: 0} 秒）统计：${relayState?.summary()}"
                     )
                 }
 
@@ -777,7 +786,14 @@ class PlaybackService : Service() {
                         } else {
                             audioFocus?.request()
                             dlnaOutputs.forEach { (device, _) ->
+                                val dlnaStartMs = SystemClock.elapsedRealtime()
+                                AppLog.i(TAG, "[输出] DLNA 连接开始：${device.name}（控制地址=${device.dlnaControlUrl}）")
                                 if (startDlnaOutput(device, localUrl, volume)) {
+                                    AppLog.i(
+                                        TAG,
+                                        "[输出] DLNA 就绪：${device.name} " +
+                                            "耗时=${SystemClock.elapsedRealtime() - dlnaStartMs}ms 地址=$localUrl"
+                                    )
                                     started += PlayerStateHolder.OutputState(
                                         device.id,
                                         device.name,
@@ -785,6 +801,11 @@ class PlaybackService : Service() {
                                         ChannelMode.STEREO
                                     )
                                 } else {
+                                    AppLog.w(
+                                        TAG,
+                                        "[输出] DLNA 失败：${device.name} " +
+                                            "耗时=${SystemClock.elapsedRealtime() - dlnaStartMs}ms"
+                                    )
                                     errors += "${device.name} 连接失败"
                                     releaseDlna(device.id)
                                 }
@@ -1064,7 +1085,12 @@ class PlaybackService : Service() {
                     Player.STATE_ENDED -> {
                         if (timeshiftStream) {
                             // 延迟流被服务端结束（缓冲耗尽），无缝切回实时流，不置 IDLE
-                            AppLog.i(TAG, "预缓冲延迟流播放结束，切换实时流")
+                            AppLog.w(
+                                TAG,
+                                "[播放] 延迟流结束（服务端关闭），切实时流；" +
+                                    "本段时长=${SystemClock.elapsedRealtime() - playbackRequestedAtMs}ms " +
+                                    "预缓冲=${timeshift?.summary() ?: "已释放"}"
+                            )
                             startPlayback(
                                 station.id,
                                 activeOutputs.ifEmpty { targetsFromState(PlayerStateHolder.state.value) },
@@ -1095,7 +1121,12 @@ class PlaybackService : Service() {
             override fun onPlayerError(error: PlaybackException) {                if (currentSession != sessionId) return
                 if (timeshiftStream) {
                     // 延迟流出错同样切回实时流，避免停在 ERROR
-                    AppLog.w(TAG, "预缓冲延迟流出错（${error.errorCodeName}），切换实时流")
+                    AppLog.w(
+                        TAG,
+                        "[播放] 延迟流出错（${error.errorCodeName}），切换实时流；" +
+                            "本段时长=${SystemClock.elapsedRealtime() - playbackRequestedAtMs}ms " +
+                            "预缓冲=${timeshift?.summary() ?: "已释放"}"
+                    )
                     startPlayback(
                         station.id,
                         activeOutputs.ifEmpty { targetsFromState(PlayerStateHolder.state.value) },
@@ -1134,16 +1165,23 @@ class PlaybackService : Service() {
         dlnaClients[device.id] = client
         val setUri = client.setAvTransportUri(localUrl)
         if (setUri.isFailure) {
-            AppLog.w(TAG, "音箱 ${device.name} 不接受该音频流: ${setUri.exceptionOrNull()?.message}")
+            AppLog.w(
+                TAG,
+                "[输出] ${device.name} 不接受该音频流：${setUri.exceptionOrNull()?.message}" +
+                    "（控制地址=$controlUrl）"
+            )
             return false
         }
         val play = client.play()
         if (play.isFailure) {
-            AppLog.w(TAG, "音箱 ${device.name} 播放失败: ${play.exceptionOrNull()?.message}")
+            AppLog.w(
+                TAG,
+                "[输出] ${device.name} 播放指令失败：${play.exceptionOrNull()?.message}"
+            )
             return false
         }
         client.setVolume(volume)
-        AppLog.i(TAG, "DLNA 播放已下发：${device.name}")
+        AppLog.i(TAG, "[输出] DLNA 播放已下发：${device.name} 音量=$volume")
         launchStatusPolling(device.id, client, device.name)
         return true
     }
@@ -1351,11 +1389,21 @@ class PlaybackService : Service() {
     }
 
     private fun stopPlayback(notify: Boolean) {
+        val before = PlayerStateHolder.state.value
+        val playedMs = if (playbackRequestedAtMs > 0L) {
+            SystemClock.elapsedRealtime() - playbackRequestedAtMs
+        } else 0L
+        AppLog.i(
+            TAG,
+            "[播放] 停止：电台=${before.stationName} 状态=${before.status} " +
+                "会话时长=${playedMs}ms 输出=${before.outputs.joinToString { it.deviceName }} " +
+                "预缓冲=${timeshift?.summary() ?: "无"} 环境=${DeviceDiagnostics.snapshot(this)}"
+        )
         sessionId++
         fadeJob?.cancel()
         fadeJob = null
         playJob?.cancel()
-        stopTimeshift()
+        stopTimeshift("播放停止")
         stopEngines()
         PlayerStateHolder.update { it.copy(status = PlayerStateHolder.Status.IDLE, error = null) }
         syncMediaSession()

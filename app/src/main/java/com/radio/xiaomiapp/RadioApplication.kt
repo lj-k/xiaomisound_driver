@@ -50,6 +50,8 @@ class RadioApplication : Application() {
         super.onCreate()
         AppLog.init(this)
         AppLog.i("App", "启动 XiaomiRadio ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        // 环境快照：判断后续“定时不触发/无声”是否由系统限制引起
+        AppLog.i("App", "[诊断] 环境=${com.radio.xiaomiapp.core.util.DeviceDiagnostics.snapshot(this)}")
 
         database = AppDatabase.get(this)
         stationRepository = RadioStationRepository(database.radioStationDao(), database.scheduleTaskDao())

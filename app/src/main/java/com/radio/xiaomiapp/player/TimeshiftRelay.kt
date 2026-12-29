@@ -57,6 +57,8 @@ class TimeshiftRelay(private val context: Context) {
         private const val HEARTBEAT_SUSPEND_MS = 10_000L
         /** 单次发送分片上限，保证发送节奏平滑 */
         private const val MAX_SEND_CHUNK = 8_192
+        /** 覆盖丢失日志最小间隔，避免客户端落后时刷屏 */
+        private const val OVERWRITE_LOG_INTERVAL_MS = 60_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -93,6 +95,20 @@ class TimeshiftRelay(private val context: Context) {
     /** 缓冲耗尽的起始时间，0 表示数据充足 */
     @Volatile private var starvingSince: Long = 0L
 
+    // ===== 诊断计数：随 summary() 一起落盘，便于事后判断链路状态 =====
+    /** 上游连接尝试次数 */
+    @Volatile private var upstreamAttempts: Int = 0
+    /** 上游断流重连次数 */
+    @Volatile private var reconnectCount: Int = 0
+    /** 心跳间隔异常（进程被挂起/调度延迟）次数 */
+    @Volatile private var suspendCount: Int = 0
+    /** 环形缓冲覆盖掉、客户端没读到的字节数 */
+    @Volatile private var overwrittenBytes: Long = 0L
+    /** 客户端接入次数 */
+    @Volatile private var clientSessions: Int = 0
+    /** 覆盖丢失日志节流时间点，避免落后时每条写入都刷屏 */
+    private var lastOverwriteLogAt: Long = 0L
+
     var port: Int = 0
         private set
 
@@ -111,6 +127,13 @@ class TimeshiftRelay(private val context: Context) {
     /** 用户设定的预缓冲目标秒数（任务配置的分钟数 × 60） */
     fun targetSeconds(): Long = targetSeconds
 
+    /** 单行统计摘要：切换流、停止播放、失败排查时落盘 */
+    fun summary(): String =
+        "已录=${writePosition}字节(≈${bufferedSeconds()}s) 码率=${bytesPerSecond}B/s " +
+            "名义=${nominalBytesPerSecond}B/s 目标=${targetSeconds}s 可用=${availableBytes()}字节 " +
+            "上游尝试=$upstreamAttempts 重连=$reconnectCount 挂起=$suspendCount " +
+            "客户端=$clientSessions 覆盖丢失=${overwrittenBytes}字节"
+
     /** 当前延迟秒数：按最近一次已读位置计算；尚无客户端时按已录制量估算 */
     fun delaySeconds(): Long {
         val w = window ?: return 0L
@@ -119,7 +142,7 @@ class TimeshiftRelay(private val context: Context) {
     }
 
     fun start(upstreamUrl: String, bitrateKbps: Int, bufferMinutes: Int): Boolean {
-        stop()
+        if (running) stop("重新启动预缓冲")
         return runCatching {
             val ip = NetworkUtils.localIpv4() ?: throw IllegalStateException("无局域网地址")
             bytesPerSecond = if (bitrateKbps > 0) max(4_000, bitrateKbps * 1000 / 8)
@@ -141,18 +164,24 @@ class TimeshiftRelay(private val context: Context) {
             generation++
             lastReadPosition = -1L
             starvingSince = 0L
+            upstreamAttempts = 0
+            reconnectCount = 0
+            suspendCount = 0
+            overwrittenBytes = 0L
+            clientSessions = 0
             recordJob = scope.launch { recordLoop(upstreamUrl, generation) }
             acceptJob = scope.launch { acceptLoop(socket, generation) }
             heartbeatJob = scope.launch { heartbeatLoop(generation) }
             AppLog.i(
                 TAG,
-                "预缓冲启动 $ip:$port 码率=${bytesPerSecond}B/s 容量=${capacity}字节 " +
+                "[预缓冲] 启动 $ip:$port 上游=$upstreamUrl 名义码率=${bytesPerSecond}B/s " +
+                    "目标=${targetSeconds}秒 容量=${capacity}字节 " +
                     "窗口=${capacity / max(1, bytesPerSecond.toLong())}秒"
             )
             true
         }.onFailure {
-            AppLog.e(TAG, "预缓冲启动失败", it)
-            stop()
+            AppLog.e(TAG, "[预缓冲] 启动失败", it)
+            stop("启动异常")
         }.getOrDefault(false)
     }
 
@@ -163,7 +192,9 @@ class TimeshiftRelay(private val context: Context) {
         return "http://$ip:$port/timeshift/$token"
     }
 
-    fun stop() {
+    fun stop(reason: String = "调用方停止") {
+        // 先取统计快照：下面会把写入位置/窗口/目标全部清零
+        val finalSummary = summary()
         running = false
         generation++
         runCatching { serverSocket?.close() }
@@ -191,7 +222,7 @@ class TimeshiftRelay(private val context: Context) {
         file?.delete()
         file = null
         port = 0
-        AppLog.i(TAG, "预缓冲已停止")
+        AppLog.i(TAG, "[预缓冲] 已停止（原因=$reason）统计：$finalSummary")
     }
 
     /**
@@ -208,11 +239,17 @@ class TimeshiftRelay(private val context: Context) {
         while (running && gen == generation && scope.isActive) {
             var gotData = false
             var reason = "上游流结束"
+            upstreamAttempts++
+            val connectStartMs = System.currentTimeMillis()
+            AppLog.i(
+                TAG,
+                "[预缓冲] 上游连接 #$upstreamAttempts 开始（第 ${attempt + 1} 次尝试）url=$upstreamUrl"
+            )
             try {
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         reason = "上游 HTTP ${response.code}"
-                        AppLog.w(TAG, reason)
+                        AppLog.w(TAG, "[预缓冲] 上游拒绝：HTTP ${response.code} 耗时=${System.currentTimeMillis() - connectStartMs}ms")
                     } else {
                         contentType = response.header("Content-Type") ?: "audio/mpeg"
                         val body = response.body
@@ -230,6 +267,7 @@ class TimeshiftRelay(private val context: Context) {
                             val rateMonitor = UpstreamRateMonitor()
                             var lastStatsMs = rateWindowStart
                             var segmentBytes = 0L
+                            var firstByteLogged = false
                             while (running && gen == generation && scope.isActive) {
                                 val read = input.read(buffer)
                                 if (read < 0) {
@@ -238,6 +276,15 @@ class TimeshiftRelay(private val context: Context) {
                                 }
                                 if (read == 0) continue
                                 gotData = true
+                                if (!firstByteLogged) {
+                                    firstByteLogged = true
+                                    AppLog.i(
+                                        TAG,
+                                        "[预缓冲] 上游连接 #$upstreamAttempts 成功：状态=${response.code} " +
+                                            "类型=$contentType 首字节=${System.currentTimeMillis() - connectStartMs}ms" +
+                                            " 首块=${read}字节"
+                                    )
+                                }
                                 synchronized(this) { writeRing(buffer, read) }
                                 bytesInWindow += read
                                 segmentBytes += read
@@ -250,7 +297,7 @@ class TimeshiftRelay(private val context: Context) {
                                     if (updated != bytesPerSecond) {
                                         AppLog.i(
                                             TAG,
-                                            "预缓冲码率更新 ${bytesPerSecond} → $updated B/s" +
+                                            "[预缓冲] 码率更新 ${bytesPerSecond} → $updated B/s" +
                                                 "（${elapsed}ms 实测 $measured）"
                                         )
                                         bytesPerSecond = updated
@@ -264,14 +311,15 @@ class TimeshiftRelay(private val context: Context) {
                                 if (rateMonitor.shouldReconnect(now, nominalBytesPerSecond)) {
                                     reason = "预缓冲上游速率过低（实测 $windowRate B/s，" +
                                         "名义 $nominalBytesPerSecond B/s），强制重连"
-                                    AppLog.w(TAG, reason)
+                                    AppLog.w(TAG, "[预缓冲] $reason")
                                     break
                                 }
                                 if (now - lastStatsMs >= RECORD_STATS_INTERVAL_MS) {
                                     AppLog.i(
                                         TAG,
-                                        "预缓冲录制统计：本段 $segmentBytes 字节，实测 $windowRate B/s，" +
-                                            "写入位置=$writePosition，窗口可用=${availableBytes()} 字节"
+                                        "[预缓冲] 录制统计：本段 $segmentBytes 字节，实测 $windowRate B/s，" +
+                                            "写入位置=$writePosition，窗口可用=${availableBytes()} 字节，" +
+                                            "已录≈${bufferedSeconds()}s/${targetSeconds}s"
                                     )
                                     lastStatsMs = now
                                     segmentBytes = 0L
@@ -288,11 +336,13 @@ class TimeshiftRelay(private val context: Context) {
             if (gotData) attempt = 0
             if (!running || gen != generation) break
             attempt++
+            reconnectCount++
             val wait = ReconnectBackoff.delayMs(attempt)
             AppLog.w(
                 TAG,
-                "预缓冲录制中断（$reason），${wait}ms 后第 $attempt 次重连" +
-                    "（写入位置=$writePosition，可用=${availableBytes()} 字节）"
+                "[预缓冲] 录制中断（$reason），${wait}ms 后第 $attempt 次重连" +
+                    "（写入位置=$writePosition，可用=${availableBytes()} 字节，" +
+                    "累计重连=$reconnectCount）"
             )
             delay(wait)
         }
@@ -314,14 +364,16 @@ class TimeshiftRelay(private val context: Context) {
             val bytes = writePosition
             val delta = bytes - lastBytes
             val rate = if (gap > 0) delta * 1000 / gap else 0L
-            val summary = "预缓冲心跳：写入位置=$bytes 本轮 $delta 字节 实测 $rate B/s " +
-                "可用=${availableBytes()} 字节（码率 ${bytesPerSecond}B/s）"
+            val summary = "[预缓冲] 心跳：写入位置=$bytes 本轮 $delta 字节 实测 $rate B/s " +
+                "可用=${availableBytes()} 字节 已录≈${bufferedSeconds()}s/${targetSeconds}s " +
+                "（码率 ${bytesPerSecond}B/s）"
             val extra = gap - HEARTBEAT_INTERVAL_MS
             if (extra > HEARTBEAT_SUSPEND_MS) {
+                suspendCount++
                 AppLog.w(
                     TAG,
                     "$summary；心跳间隔=${gap}ms，比设定多出 ${extra}ms，" +
-                        "进程被系统挂起或调度严重延迟"
+                        "进程被系统挂起或调度严重延迟（累计 $suspendCount 次）"
                 )
             } else {
                 AppLog.i(TAG, "$summary 心跳间隔=${gap}ms")
@@ -335,6 +387,24 @@ class TimeshiftRelay(private val context: Context) {
     private fun writeRing(buffer: ByteArray, length: Int) {
         val raf = writeRaf ?: return
         val w = window ?: return
+        // 环形缓冲写满后会覆盖最旧数据：客户端读位置若落后，这部分音频就永久丢了，
+        // 必须落盘，否则只会表现为“声音跳了一段”
+        val read = lastReadPosition
+        if (read >= 0L) {
+            val covered = writePosition + length - w.capacityBytes - read
+            if (covered > 0L) {
+                overwrittenBytes += covered
+                val now = System.currentTimeMillis()
+                if (now - lastOverwriteLogAt >= OVERWRITE_LOG_INTERVAL_MS) {
+                    lastOverwriteLogAt = now
+                    AppLog.w(
+                        TAG,
+                        "[预缓冲] 环形缓冲写满，覆盖未读数据 ${covered} 字节" +
+                            "（客户端落后过多，累计丢失=${overwrittenBytes} 字节）"
+                    )
+                }
+            }
+        }
         var written = 0
         while (written < length) {
             val position = writePosition + written
@@ -382,6 +452,7 @@ class TimeshiftRelay(private val context: Context) {
     private suspend fun serve(socket: Socket, gen: Int) {
         var sent = 0L
         var reason = "连接关闭"
+        val startAtMs = System.currentTimeMillis()
         try {
             socket.soTimeout = 10_000
             val input = BufferedInputStream(socket.getInputStream())
@@ -414,10 +485,12 @@ class TimeshiftRelay(private val context: Context) {
             // 从窗口内最早的可读数据开始，保证延迟流与已录制内容衔接
             var readPosition = window?.normalizeRead(0L, writePosition) ?: 0L
             lastReadPosition = readPosition
+            clientSessions++
             AppLog.i(
                 TAG,
-                "预缓冲客户端连接：读取位置=$readPosition 可读=${window?.available(writePosition, readPosition) ?: 0L} 字节 " +
-                    "延迟=${delaySeconds()} 秒"
+                "[预缓冲] 客户端 #$clientSessions 接入：读取位置=$readPosition " +
+                    "可读=${window?.available(writePosition, readPosition) ?: 0L} 字节 " +
+                    "延迟=${delaySeconds()} 秒 类型=$contentType"
             )
             val start = System.currentTimeMillis()
             var lastStats = start
@@ -436,7 +509,7 @@ class TimeshiftRelay(private val context: Context) {
                 if (normalized != readPosition) {
                     AppLog.w(
                         TAG,
-                        "预缓冲落后超出窗口，跳至最早数据（跳过 ${normalized - readPosition} 字节）"
+                        "[预缓冲] 客户端落后超出窗口，跳至最早数据（跳过 ${normalized - readPosition} 字节）"
                     )
                     readPosition = normalized
                     lastReadPosition = normalized
@@ -446,10 +519,18 @@ class TimeshiftRelay(private val context: Context) {
                     val now = System.currentTimeMillis()
                     if (starvingSince == 0L) {
                         starvingSince = now
-                        AppLog.w(TAG, "预缓冲数据已用尽，等待上游新数据")
+                        AppLog.w(
+                            TAG,
+                            "[预缓冲] 数据已用尽，等待上游新数据" +
+                                "（已发送 $sent 字节，写入位置=$writePosition）"
+                        )
                     } else if (now - starvingSince >= STARVE_TIMEOUT_MS) {
                         reason = "缓冲耗尽且上游无新数据"
-                        AppLog.w(TAG, "预缓冲已用尽且上游无新数据，结束延迟流")
+                        AppLog.w(
+                            TAG,
+                            "[预缓冲] 已用尽且上游 ${STARVE_TIMEOUT_MS / 1000} 秒无新数据，结束延迟流" +
+                                "（已发送 $sent 字节）"
+                        )
                         break
                     }
                     delay(120)
@@ -482,7 +563,7 @@ class TimeshiftRelay(private val context: Context) {
                     val measuredRate = (sent - sentAtStats) * 1000 / span
                     AppLog.i(
                         TAG,
-                        "预缓冲发送统计：已发送 ${sent} 字节（本段 ${sent - sentAtStats}），" +
+                        "[预缓冲] 发送统计：已发送 ${sent} 字节（本段 ${sent - sentAtStats}），" +
                             "实测 ${measuredRate} B/s（目标 $bytesPerSecond B/s，分片 $chunkAtStats 字节），" +
                             "可用=${w.available(writePosition, readPosition)} 字节，" +
                             "延迟=${w.delayMs(writePosition, readPosition) / 1000} 秒"
@@ -495,11 +576,15 @@ class TimeshiftRelay(private val context: Context) {
             throw e
         } catch (e: Exception) {
             reason = e.message ?: e.javaClass.simpleName
-            if (running && gen == generation) AppLog.w(TAG, "预缓冲客户端异常：$reason")
+            if (running && gen == generation) AppLog.w(TAG, "[预缓冲] 客户端异常：$reason")
         } finally {
             clientSockets -= socket
             runCatching { socket.close() }
-            AppLog.i(TAG, "预缓冲客户端断开：已发送 $sent 字节，原因=$reason")
+            AppLog.i(
+                TAG,
+                "[预缓冲] 客户端 #$clientSessions 断开：已发送 $sent 字节，原因=$reason，" +
+                    "服务时长=${(System.currentTimeMillis() - startAtMs)}ms"
+            )
         }
     }
 
