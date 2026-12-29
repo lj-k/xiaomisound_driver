@@ -20,6 +20,12 @@
 ### 构建
 - versionCode=407 / versionName=0.4.7
 
+### 验证
+- 全量 JVM 单测 179 项通过（0 失败 / 0 跳过）。
+- `:app:assembleRelease` 通过；`app-release.apk` 3,901,341 字节，SHA-256 `4f31ff33420c711925bca095bf19741b49198bffd69b1cda2dfd79e43b3e2e47`。
+- `aapt2 dump badging`：`versionCode='407' versionName='0.4.7'`；`apksigner verify` 证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`（与 0.4.6 同钥）。
+- 真机验证项：导出日志中可直接按 `[诊断]` `[调度]` `[预缓冲]` `[播放]` `[输出]` 检索；预缓冲每 15 秒心跳、每 60 秒录制统计，停止时有一条完整统计摘要。
+
 ## 0.4.6 (2026-12-29)
 
 ### 问题
