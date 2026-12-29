@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -61,7 +62,9 @@ import kotlinx.coroutines.withContext
  * 0.3.6：矩阵播放失败只屏蔽无法播放的设备，不再回退手机扬声器；全部失败进入 ERROR；仅在用户显式选择本机时手机出声。
  * 0.3.7：妙播矩阵连接最多尝试 3 次（等待 2s/3s），补充首音就绪与矩阵耗时日志，减少瞬时失败导致的无声。
  * 0.4.0：定时开播支持音量渐进（从 0 线性升到任务音量），暂停/停止/切台/手动调音量时取消。
- * 版本：0.4.0
+ * 0.4.5：预缓冲期间增加 Wi-Fi 高性能锁；开播前校验已录时长，不足 60 秒改走实时流，
+ *        避免被系统冻结后只剩几十秒缓冲、开播即“缓冲中”。
+ * 版本：0.4.5
  */
 class PlaybackService : Service() {
 
@@ -79,6 +82,8 @@ class PlaybackService : Service() {
         private const val STALL_MAX_RECOVERIES = 2
         /** 渐进期间 DLNA 音量下发最小间隔，避免每步都发 SOAP */
         private const val FADE_DLNA_PUSH_INTERVAL_MS = 2_000L
+        /** 使用延迟流所需的最少已录音频秒数，低于此值改走实时流 */
+        private const val MIN_TIMESHIFT_SECONDS = 60L
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -199,6 +204,8 @@ class PlaybackService : Service() {
     private var timeshift: TimeshiftRelay? = null
     private var timeshiftStationId: Long = -1L
     private var timeshiftWakeLock: PowerManager.WakeLock? = null
+    /** 预缓冲/延迟流期间的 Wi-Fi 高性能锁，避免锁屏后 Wi-Fi 进入省电导致拉流几乎停滞 */
+    private var timeshiftWifiLock: WifiManager.WifiLock? = null
     private var miPlayEngine: MiPlayEngine? = null
     private var localOutputActive = false
     private var activeOutputs: List<OutputTarget> = emptyList()
@@ -471,24 +478,42 @@ class PlaybackService : Service() {
         releaseTimeshiftWakeLock()
     }
 
-    /** 预缓冲/延迟播放期间保持 CPU 与网络唤醒，避免锁屏后录制中断 */
+    /** 预缓冲/延迟播放期间保持 CPU、网络与 Wi-Fi 唤醒，避免锁屏后录制中断 */
     private fun acquireTimeshiftWakeLock() {
-        if (timeshiftWakeLock?.isHeld == true) return
-        runCatching {
-            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-            timeshiftWakeLock = power.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "XiaomiRadio:timeshift"
-            ).apply {
-                setReferenceCounted(false)
-                acquire(2 * 60 * 60 * 1000L)
-            }
-        }.onFailure { AppLog.w(TAG, "预缓冲唤醒锁申请失败: ${it.message}") }
+        if (timeshiftWakeLock?.isHeld != true) {
+            runCatching {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                timeshiftWakeLock = power.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "XiaomiRadio:timeshift"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(2 * 60 * 60 * 1000L)
+                }
+            }.onFailure { AppLog.w(TAG, "预缓冲唤醒锁申请失败: ${it.message}") }
+        }
+        // 部分机型锁屏后 Wi-Fi 会进入省电模式，长时间拿不到数据；
+        // 高性能 Wi-Fi 锁让录制端保持满速，配合 CPU 唤醒锁才能真正录满预缓冲窗口。
+        if (timeshiftWifiLock?.isHeld != true) {
+            runCatching {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                timeshiftWifiLock = wifi.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                    "XiaomiRadio:timeshift-wifi"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                AppLog.i(TAG, "预缓冲 Wi-Fi 高性能锁已获取")
+            }.onFailure { AppLog.w(TAG, "预缓冲 Wi-Fi 锁申请失败: ${it.message}") }
+        }
     }
 
     private fun releaseTimeshiftWakeLock() {
         runCatching { timeshiftWakeLock?.takeIf { it.isHeld }?.release() }
         timeshiftWakeLock = null
+        runCatching { timeshiftWifiLock?.takeIf { it.isHeld }?.release() }
+        timeshiftWifiLock = null
     }
 
     // ============ 卡顿看门狗 ============
@@ -610,10 +635,22 @@ class PlaybackService : Service() {
             PlayerStateHolder.update { it.copy(volume = 0) }
         }
         val relayState = timeshift
+        val relaySameStation = relayState != null && timeshiftStationId == stationId
+        val bufferedSeconds = if (relaySameStation) relayState!!.bufferedSeconds() else 0L
+        // 预缓冲被系统冻结时可能只录到几十秒数据，延迟流会立刻放空并卡在缓冲中；
+        // 这种情况下改用实时流，至少不会“开了就断”。
+        val bufferEnough = TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds, MIN_TIMESHIFT_SECONDS)
         val canUseTimeshift = useTimeshift && relayState != null && relayState.isReady &&
-            timeshiftStationId == stationId
+            relaySameStation && bufferEnough
+        if (useTimeshift && relaySameStation && !bufferEnough) {
+            AppLog.w(
+                TAG,
+                "预缓冲数据不足（已录 ${relayState?.bufferedBytes() ?: 0} 字节≈$bufferedSeconds 秒，" +
+                    "要求至少 $MIN_TIMESHIFT_SECONDS 秒），改用实时流"
+            )
+        }
         if (!canUseTimeshift) {
-            if (useTimeshift) {
+            if (useTimeshift && !relaySameStation) {
                 AppLog.w(
                     TAG,
                     "预缓冲不可用（已录制 ${relayState?.bufferedBytes() ?: 0} 字节，" +

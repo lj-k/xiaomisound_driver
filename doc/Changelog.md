@@ -1,6 +1,31 @@
 # Changelog
 
-> 版本号：0.4.4
+> 版本号：0.4.5
+
+## 0.4.5 (2026-12-29)
+
+### 问题
+0.4.3 定时任务到点没有声音。日志显示 07:30 启动 10 分钟预缓冲，到 07:38 只写入 151,249 字节（约 25 秒音频），期间没有任何“预缓冲录制统计”，30 秒读超时也拖到 07:38:01 才触发——锁屏期间应用被系统挂起/冻结。
+
+### 变更
+- 预缓冲期间除 CPU 唤醒锁外新增 Wi-Fi 高性能锁（`WIFI_MODE_FULL_HIGH_PERF`），停止预缓冲时一并释放，减少锁屏后 Wi-Fi 省电导致的拉流停滞。
+- `TimeshiftRelay` 新增每 15 秒一次的“预缓冲心跳”日志（写入位置、本轮字节、实测 B/s、可用字节、码率、心跳间隔）；间隔比设定值多 10 秒以上时以 W 级日志标明“进程被系统挂起或调度严重延迟”。
+- 到点开播前校验预缓冲已录音频时长，不足 60 秒改用实时流，避免延迟流几十秒内放空后卡在“缓冲中”。
+- 定时页在精确闹钟已授权但未加入电池优化白名单时提示“系统可能冻结后台”，可一键跳转白名单授权，失败回退应用详情页。
+- 新增 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限。
+
+### 构建
+- versionCode=405 / versionName=0.4.5
+
+### 验证
+- `:app:testDebugUnitTest :app:assembleDebug` 通过；全量 JVM 单测 170 项通过（0 失败 / 0 跳过），新增 `TimeshiftAdequacy` 2 项（25 秒/59 秒回退实时流，60 秒/600 秒使用延迟流）。
+- `:app:assembleRelease` 通过；`app-release.apk` 3,896,553 字节，SHA-256 `eb867224c435dd9d3f60c9bb68b3915063d5d9b71a6f6c0148fdf013c335b610`。
+- `aapt2 dump badging`：`versionCode='405' versionName='0.4.5'`，targetSdk 36。
+- `apksigner verify`：证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`，与 0.4.4 同钥，可直接覆盖安装。
+- 待真机确认：锁屏过夜后日志应出现连续 15 秒“预缓冲心跳”；若仍出现“心跳间隔=…比设定多出…”则说明系统仍在冻结后台，需把省电策略改为“无限制”。
+
+### 发布
+- GitHub Release：https://github.com/lj-k/xiaomisound_driver/releases/tag/v0.4.5（资产 `app-release.apk`，3,896,553 字节）
 
 ## 0.4.4 (2026-12-28)
 

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
@@ -31,7 +32,9 @@ import kotlinx.coroutines.launch
 
 /**
  * 定时任务列表页
- * 版本：0.3.0
+ * 0.4.5：精确闹钟已授权但未加入电池白名单时，提示用户允许后台运行，
+ *        避免锁屏预缓冲被系统冻结导致定时无声。
+ * 版本：0.4.5
  */
 class ScheduleFragment : Fragment() {
 
@@ -66,7 +69,13 @@ class ScheduleFragment : Fragment() {
         binding.recyclerSchedule.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerSchedule.adapter = adapter
 
-        binding.tvAlarmTip.setOnClickListener { showAlarmPermissionDialog() }
+        binding.tvAlarmTip.setOnClickListener {
+            if (alarmState() == AlarmState.GRANTED && !isBatteryOptimizationIgnored()) {
+                showBatteryOptimizationDialog()
+            } else {
+                showAlarmPermissionDialog()
+            }
+        }
 
         updateAlarmTip()
         observe()
@@ -111,7 +120,15 @@ class ScheduleFragment : Fragment() {
     private fun updateAlarmTip() {
         if (_binding == null) return
         when (val state = alarmState()) {
-            AlarmState.GRANTED -> binding.tvAlarmTip.visibility = View.GONE
+            AlarmState.GRANTED -> {
+                if (isBatteryOptimizationIgnored()) {
+                    binding.tvAlarmTip.visibility = View.GONE
+                } else {
+                    binding.tvAlarmTip.visibility = View.VISIBLE
+                    binding.tvAlarmTip.text =
+                        "系统可能冻结后台，锁屏预缓冲会中断导致定时无声音。点此允许后台运行"
+                }
+            }
             AlarmState.DENIED -> {
                 binding.tvAlarmTip.visibility = View.VISIBLE
                 binding.tvAlarmTip.text = "未授予精确闹钟权限，定时可能延迟。点此授权/重试"
@@ -120,6 +137,46 @@ class ScheduleFragment : Fragment() {
                 binding.tvAlarmTip.visibility = View.VISIBLE
                 binding.tvAlarmTip.text = "无法读取精确闹钟权限状态（系统接口异常）。点此重新检查"
             }
+        }
+    }
+
+    /** 是否已加入电池优化白名单；读取失败按“已忽略”处理，避免反复打扰 */
+    private fun isBatteryOptimizationIgnored(): Boolean = runCatching {
+        val power = requireContext().getSystemService(Context.POWER_SERVICE) as PowerManager
+        power.isIgnoringBatteryOptimizations(requireContext().packageName)
+    }.getOrDefault(true)
+
+    private fun showBatteryOptimizationDialog() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("后台运行权限")
+            .setMessage(
+                "定时任务在锁屏期间需要持续拉流做预缓冲。若系统限制后台，预缓冲会几乎录不到数据，" +
+                    "到点播放会没有声音或一直缓冲。建议允许本应用后台运行，" +
+                    "并在系统设置里把省电策略改为“无限制”、允许自启动。"
+            )
+            .setPositiveButton("去允许") { _, _ -> requestIgnoreBatteryOptimizations() }
+            .setNeutralButton("应用详情") { _, _ -> openAppDetailsSettings() }
+            .setNegativeButton(R.string.common_cancel, null)
+            .show()
+    }
+
+    private fun requestIgnoreBatteryOptimizations() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:${requireContext().packageName}"))
+            )
+        }.onFailure { openAppDetailsSettings() }
+    }
+
+    private fun openAppDetailsSettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:${requireContext().packageName}"))
+            )
+        }.onFailure {
+            Toast.makeText(requireContext(), "无法打开系统设置", Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -32,7 +32,9 @@ import kotlin.math.min
  *        由播放器无缝切换实时流。
  * 0.3.5：发送改为按码率小分片节流（单次等待不超过 500ms），避免长睡导致客户端读超时断开；
  *        录制侧按时测速率识别上游长期低速并强制重连，并周期输出录制统计。
- * 版本：0.3.5
+ * 0.4.5：新增每 15 秒一次的预缓冲心跳日志，用相邻心跳的真实间隔识别进程被系统挂起，
+ *        并为开播侧提供“已录秒数/实测码率”判断预缓冲是否足够。
+ * 版本：0.4.5
  */
 class TimeshiftRelay(private val context: Context) {
 
@@ -45,6 +47,10 @@ class TimeshiftRelay(private val context: Context) {
         private const val STATS_INTERVAL_MS = 30_000L
         /** 录制统计日志间隔 */
         private const val RECORD_STATS_INTERVAL_MS = 60_000L
+        /** 心跳日志间隔：不依赖是否读到数据，用于识别进程被冻结 */
+        private const val HEARTBEAT_INTERVAL_MS = 15_000L
+        /** 心跳间隔超过该值即认定进程被挂起或调度长期延迟 */
+        private const val HEARTBEAT_SUSPEND_MS = 10_000L
         /** 单次发送分片上限，保证发送节奏平滑 */
         private const val MAX_SEND_CHUNK = 8_192
     }
@@ -61,6 +67,7 @@ class TimeshiftRelay(private val context: Context) {
     /** accept 失败日志节流：同一错误 10 秒内只记一次，避免刷爆日志 */
     private var lastAcceptErrorAtMs = 0L
     private var recordJob: Job? = null
+    private var heartbeatJob: Job? = null
     private var file: File? = null
     private var writeRaf: RandomAccessFile? = null
     private var readRaf: RandomAccessFile? = null
@@ -88,6 +95,12 @@ class TimeshiftRelay(private val context: Context) {
 
     /** 已录制字节数（环形缓冲下等于累计写入量），供播放侧诊断日志使用 */
     fun bufferedBytes(): Long = writePosition
+
+    /** 已录制内容的音频秒数：按实测/名义码率估算，用于判断预缓冲是否足够 */
+    fun bufferedSeconds(): Long = writePosition / max(1, bytesPerSecond.toLong())
+
+    /** 当前用于节流与估算的码率（B/s） */
+    fun currentBytesPerSecond(): Int = bytesPerSecond
 
     /** 当前延迟秒数：按最近一次已读位置计算；尚无客户端时按已录制量估算 */
     fun delaySeconds(): Long {
@@ -120,6 +133,7 @@ class TimeshiftRelay(private val context: Context) {
             starvingSince = 0L
             recordJob = scope.launch { recordLoop(upstreamUrl, generation) }
             acceptJob = scope.launch { acceptLoop(socket, generation) }
+            heartbeatJob = scope.launch { heartbeatLoop(generation) }
             AppLog.i(
                 TAG,
                 "预缓冲启动 $ip:$port 码率=${bytesPerSecond}B/s 容量=${capacity}字节 " +
@@ -145,6 +159,8 @@ class TimeshiftRelay(private val context: Context) {
         runCatching { serverSocket?.close() }
         acceptJob?.cancel()
         recordJob?.cancel()
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         serverSocket = null
         // 关闭所有已建立的客户端连接，解除 serve 中阻塞的写操作
         val pending = synchronized(clientSockets) { clientSockets.toList() }
@@ -258,6 +274,39 @@ class TimeshiftRelay(private val context: Context) {
                     "（写入位置=$writePosition，可用=${availableBytes()} 字节）"
             )
             delay(wait)
+        }
+    }
+
+    /**
+     * 预缓冲心跳：不依赖“是否读到数据”，每 15 秒输出一次写入进度。
+     * 相邻心跳的真实间隔明显大于设定间隔时，说明进程被系统挂起（后台冻结/深度省电）
+     * 或线程长期得不到调度——这正是锁屏预缓冲攒不到数据的典型特征。
+     */
+    private suspend fun heartbeatLoop(gen: Int) {
+        var lastAtMs = System.currentTimeMillis()
+        var lastBytes = 0L
+        while (running && gen == generation && scope.isActive) {
+            delay(HEARTBEAT_INTERVAL_MS)
+            if (!running || gen != generation) break
+            val now = System.currentTimeMillis()
+            val gap = now - lastAtMs
+            val bytes = writePosition
+            val delta = bytes - lastBytes
+            val rate = if (gap > 0) delta * 1000 / gap else 0L
+            val summary = "预缓冲心跳：写入位置=$bytes 本轮 $delta 字节 实测 $rate B/s " +
+                "可用=${availableBytes()} 字节（码率 ${bytesPerSecond}B/s）"
+            val extra = gap - HEARTBEAT_INTERVAL_MS
+            if (extra > HEARTBEAT_SUSPEND_MS) {
+                AppLog.w(
+                    TAG,
+                    "$summary；心跳间隔=${gap}ms，比设定多出 ${extra}ms，" +
+                        "进程被系统挂起或调度严重延迟"
+                )
+            } else {
+                AppLog.i(TAG, "$summary 心跳间隔=${gap}ms")
+            }
+            lastAtMs = now
+            lastBytes = bytes
         }
     }
 

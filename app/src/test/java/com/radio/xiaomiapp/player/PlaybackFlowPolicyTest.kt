@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 播放数据流策略单元测试：发送节流、上游速率监控与播放状态判定
- * 版本：0.01
+ * 播放数据流策略单元测试：发送节流、上游速率监控、播放状态判定与延迟流可用性
+ * 版本：0.4.5
  */
 class PlaybackFlowPolicyTest {
 
@@ -135,5 +135,20 @@ class PlaybackFlowPolicyTest {
             PlayerStateHolder.Status.PLAYING,
             PlaybackStatusResolver.resolve(appDecodeStarted = true, playerReady = true)
         )
+    }
+
+    // ============ TimeshiftAdequacy ============
+
+    @Test
+    fun timeshiftAdequacy_insufficientBufferFallsBackToLive() {
+        // 2026-12-29 日志：8 分钟只录到 151,249 字节 ≈ 25 秒，必须回退实时流
+        assertFalse(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 25, minSeconds = 60))
+        assertFalse(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 59, minSeconds = 60))
+    }
+
+    @Test
+    fun timeshiftAdequacy_enoughBufferUsesDelayedStream() {
+        assertTrue(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 60, minSeconds = 60))
+        assertTrue(TimeshiftAdequacy.canUseDelayedStream(bufferedSeconds = 600, minSeconds = 60))
     }
 }

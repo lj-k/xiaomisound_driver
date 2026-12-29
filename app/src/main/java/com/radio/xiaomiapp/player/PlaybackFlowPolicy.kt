@@ -5,7 +5,8 @@ import kotlin.math.max
 /**
  * 播放数据流策略：延迟流发送节流、上游速率监控与引擎就绪后的状态判定，
  * 均为纯 Kotlin 逻辑便于单测。
- * 版本：0.01
+ * 0.4.5：新增 TimeshiftAdequacy，判定预缓冲数据是否够用（不足则改走实时流）。
+ * 版本：0.4.5
  */
 
 /**
@@ -99,4 +100,14 @@ object PlaybackStatusResolver {
         if (!appDecodeStarted) return PlayerStateHolder.Status.PLAYING
         return if (playerReady) PlayerStateHolder.Status.PLAYING else PlayerStateHolder.Status.BUFFERING
     }
+}
+
+/**
+ * 延迟流可用性判定：预缓冲被系统冻结时可能只剩几十秒数据，
+ * 直接喂延迟流会“开播即缓冲中”，因此不足下限时改用实时流。
+ */
+object TimeshiftAdequacy {
+
+    fun canUseDelayedStream(bufferedSeconds: Long, minSeconds: Long): Boolean =
+        bufferedSeconds >= minSeconds
 }
