@@ -36,6 +36,7 @@ import com.radio.xiaomiapp.casting.MiPlayRenderersFactory
 import com.radio.xiaomiapp.core.log.AppLog
 import com.radio.xiaomiapp.core.model.ChannelMode
 import com.radio.xiaomiapp.core.util.DeviceDiagnostics
+import com.radio.xiaomiapp.core.util.PlaybackBufferPolicy
 import com.radio.xiaomiapp.core.model.LocalRoute
 import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
@@ -72,7 +73,9 @@ import kotlinx.coroutines.withContext
  *        远端输出播放期间持有 CPU/Wi-Fi 锁；新增“进度落后/恢复”日志，识别位置不前进的隐性卡死。
  * 0.4.9：改为延迟优先——ExoPlayer 缓冲 15~60 秒、起播 2 秒/重缓冲 3 秒；妙播队列扩到 60 秒，
  *        短时抖动只增加延迟、不丢音；延迟流耗尽 3 秒即切实时流，减少无声等待。
- * 版本：0.4.9
+ * 0.4.10：缓冲队列长度改由用户设置的“预缓冲时长 N 分钟”推导（ExoPlayer 上限 N 分钟、
+ *        妙播队列 N 分钟），不再硬编码；手动播放不额外等待，仍然立刻出声。
+ * 版本：0.4.10
  */
 class PlaybackService : Service() {
 
@@ -96,13 +99,6 @@ class PlaybackService : Service() {
         private const val PROGRESS_WINDOW_MS = 15_000L
         /** 进度低于该比例视为隐性卡死（位置前进不足墙钟 80%） */
         private const val PROGRESS_MIN_PERCENT = 80L
-        /** 延迟优先：起播所需缓冲与最大缓存（毫秒） */
-        private const val BUFFER_MIN_MS = 15_000
-        private const val BUFFER_MAX_MS = 60_000
-        /** 起播等待缓冲 */
-        private const val BUFFER_FOR_PLAYBACK_MS = 2_000
-        /** 卡顿后恢复所需缓冲 */
-        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -227,6 +223,9 @@ class PlaybackService : Service() {
     private var timeshiftWifiLock: WifiManager.WifiLock? = null
     /** 妙播 PCM 推流 sink，停止播放时必须释放搬运线程 */
     private var pcmSink: MiPlayPcmSink? = null
+    /** 本次播放的缓冲时长（分钟），来源：定时任务的预缓冲分钟数；手动播放取默认值 */
+    @Volatile
+    private var bufferMinutes: Int = PlaybackBufferPolicy.DEFAULT_MINUTES
     /** 远端输出（妙播/DLNA）播放期间的 CPU 与 Wi-Fi 锁 */
     private var remoteWakeLock: PowerManager.WakeLock? = null
     private var remoteWifiLock: WifiManager.WifiLock? = null
@@ -461,6 +460,9 @@ class PlaybackService : Service() {
         playJob?.cancel()
         stopEngines()
         stopTimeshift("开始新的预缓冲")
+        // 缓冲队列长度以此处设置的预缓冲分钟数为准
+        bufferMinutes = PlaybackBufferPolicy.normalizeMinutes(minutes)
+        AppLog.i(TAG, "[播放] 缓冲口径：${PlaybackBufferPolicy.summary(bufferMinutes)}")
         playJob = scope.launch {
             try {
                 val app = application as RadioApplication
@@ -771,6 +773,11 @@ class PlaybackService : Service() {
             }
             stopTimeshift("开播时预缓冲不可用，回退实时流")
         }
+        if (!canUseTimeshift) {
+            // 没有可用的预缓冲延迟流（手动播放 / 预缓冲关闭 / 数据不足）时，
+            // 缓冲口径回到默认分钟数，且不会额外等待，起播仍是立刻出声
+            bufferMinutes = PlaybackBufferPolicy.DEFAULT_MINUTES
+        }
 
         // 每次真正起播都把本次输出写回现场选择：
         // 手动播放写入用户选择，定时任务写入任务配置，播放页/输出页此后读取同一份数据
@@ -832,6 +839,7 @@ class PlaybackService : Service() {
                             useTimeshift -> "不足回退实时流(已录${bufferedSeconds}s/要求${requiredSeconds}s)"
                             else -> "未使用"
                         } +
+                        " 缓冲口径=" + PlaybackBufferPolicy.summary(bufferMinutes) +
                         " 环境=${DeviceDiagnostics.snapshot(this@PlaybackService)}"
                 )
                 PlayerStateHolder.update {
@@ -923,7 +931,9 @@ class PlaybackService : Service() {
                 // 本地与妙播共用一次解码；妙播静音分流，本地按声道输出
                 var appDecodeStarted = false
                 if (localTarget != null || miPlayOutputs.isNotEmpty()) {
-                    val sink = if (miPlayOutputs.isNotEmpty()) MiPlayPcmSink() else null
+                    val sink = if (miPlayOutputs.isNotEmpty()) {
+                        MiPlayPcmSink(PlaybackBufferPolicy.queueCapacityBytes(bufferMinutes))
+                    } else null
                     pcmSink = sink
                     val player = createAppPlayer(
                         station = station,
@@ -1159,15 +1169,15 @@ class PlaybackService : Service() {
             MiPlayRenderersFactory(this, sink, localChannels)
         )
             .setAudioAttributes(attributes, true)
-            // 延迟优先：宁可多缓冲几秒也不要卡顿/断流。
-            // 15s 起缓冲、最多缓存 60s；起播等 2s、重缓冲后再等 3s 就继续出音
+            // 缓冲口径 = 预缓冲时长 N 分钟：上限 N 分钟、下限 15 秒保底；
+            // 起播仍只等 2 秒、重缓冲 3 秒，保证手动播放立刻出声
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        BUFFER_MIN_MS,
-                        BUFFER_MAX_MS,
-                        BUFFER_FOR_PLAYBACK_MS,
-                        BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                        PlaybackBufferPolicy.minBufferMs(bufferMinutes),
+                        PlaybackBufferPolicy.maxBufferMs(bufferMinutes),
+                        PlaybackBufferPolicy.BUFFER_FOR_PLAYBACK_MS,
+                        PlaybackBufferPolicy.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
                     )
                     .build()
             )

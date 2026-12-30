@@ -1,6 +1,7 @@
 package com.radio.xiaomiapp.casting
 
 import com.radio.xiaomiapp.core.log.AppLog
+import com.radio.xiaomiapp.core.util.PlaybackBufferPolicy
 import com.suitius.dlnacast.audio.MiPlayPcmBus
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,16 +16,17 @@ import java.util.concurrent.atomic.AtomicLong
  * 现在队列满时丢最旧数据，并统计丢帧与阻塞时长，供日志定位。
  * 0.4.9：改为“延迟优先”——队列扩到 60 秒，只有真的塞满才丢最旧，
  * 短时网络/音箱抖动只增加延迟，不丢音、不中断；日志输出排队延迟。
- * 版本：0.4.9
+ * 0.4.10：队列容量不再硬编码，改由用户设置的“预缓冲时长 N 分钟”推导（见 PlaybackBufferPolicy）。
+ * 版本：0.4.10
  */
-class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink {
+class MiPlayPcmSink(
+    /** 队列容量（字节），由预缓冲时长决定 */
+    private val queueCapacityBytes: Int =
+        PlaybackBufferPolicy.queueCapacityBytes(PlaybackBufferPolicy.DEFAULT_MINUTES)
+) : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink {
 
     companion object {
         private const val TAG = "MiPlayPcmSink"
-        /** 48kHz/16bit/立体声每秒字节数 */
-        private const val BYTES_PER_SECOND = 48_000 * 2 * 2
-        /** 队列容量：约 60 秒，按“宁可延迟也不卡断”策略留足余量 */
-        private const val QUEUE_CAPACITY_BYTES = BYTES_PER_SECOND * 60
         /** 排队延迟超过该值时在统计日志里标注 */
         private const val LARGE_DELAY_MS = 20_000L
         /** 搬运线程空转等待 */
@@ -33,7 +35,7 @@ class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBuf
         private const val STATS_INTERVAL_MS = 30_000L
     }
 
-    private val queue = PcmRealtimeQueue(QUEUE_CAPACITY_BYTES)
+    private val queue = PcmRealtimeQueue(queueCapacityBytes)
     private val running = AtomicBoolean(true)
     private val sentBytes = AtomicLong(0)
     private val blockedCount = AtomicLong(0)
@@ -72,8 +74,9 @@ class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBuf
     /** 单行统计，供播放侧日志引用 */
     fun statsLine(): String {
         val stats = queue.stats()
-        val delayMs = stats.queuedBytes * 1000L / BYTES_PER_SECOND
-        return "排队=${stats.queuedBytes}B(≈${delayMs / 1000}s，峰值 ${stats.maxQueuedBytes}B) " +
+        val delayMs = stats.queuedBytes * 1000L / PlaybackBufferPolicy.BYTES_PER_SECOND
+        return "排队=${stats.queuedBytes}B(≈${delayMs / 1000}s，峰值 ${stats.maxQueuedBytes}B，" +
+            "容量=${queueCapacityBytes}B/≈${queueCapacityBytes / PlaybackBufferPolicy.BYTES_PER_SECOND}s) " +
             "已推=${sentBytes.get()}B 丢帧=${stats.droppedBlocks}块/${stats.droppedBytes}B " +
             "阻塞=${blockedCount.get()}次/累计${blockedMs.get()}ms/最长${maxBlockedMs.get()}ms"
     }
@@ -114,7 +117,8 @@ class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBuf
             val now = System.currentTimeMillis()
             if (now - lastStatsAt >= STATS_INTERVAL_MS) {
                 lastStatsAt = now
-                val delayMs = queue.stats().queuedBytes * 1000L / BYTES_PER_SECOND
+                val delayMs =
+                    queue.stats().queuedBytes * 1000L / PlaybackBufferPolicy.BYTES_PER_SECOND
                 if (delayMs >= LARGE_DELAY_MS) {
                     // 延迟优先：只要没塞满 60 秒就不丢音，这里只提示音箱侧持续偏慢
                     AppLog.w(
