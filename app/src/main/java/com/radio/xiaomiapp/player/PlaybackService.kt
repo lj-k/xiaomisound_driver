@@ -27,6 +27,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import com.radio.xiaomiapp.R
 import com.radio.xiaomiapp.RadioApplication
 import com.radio.xiaomiapp.casting.MiPlayEngine
@@ -69,7 +70,9 @@ import kotlinx.coroutines.withContext
  * 0.4.7：补强全链路日志（调度/预缓冲/播放/输出/诊断）。
  * 0.4.8：妙播 PCM 推流改为有界队列 + 后台搬运线程，音箱侧收流变慢时丢帧而不阻塞 ExoPlayer；
  *        远端输出播放期间持有 CPU/Wi-Fi 锁；新增“进度落后/恢复”日志，识别位置不前进的隐性卡死。
- * 版本：0.4.8
+ * 0.4.9：改为延迟优先——ExoPlayer 缓冲 15~60 秒、起播 2 秒/重缓冲 3 秒；妙播队列扩到 60 秒，
+ *        短时抖动只增加延迟、不丢音；延迟流耗尽 3 秒即切实时流，减少无声等待。
+ * 版本：0.4.9
  */
 class PlaybackService : Service() {
 
@@ -93,6 +96,13 @@ class PlaybackService : Service() {
         private const val PROGRESS_WINDOW_MS = 15_000L
         /** 进度低于该比例视为隐性卡死（位置前进不足墙钟 80%） */
         private const val PROGRESS_MIN_PERCENT = 80L
+        /** 延迟优先：起播所需缓冲与最大缓存（毫秒） */
+        private const val BUFFER_MIN_MS = 15_000
+        private const val BUFFER_MAX_MS = 60_000
+        /** 起播等待缓冲 */
+        private const val BUFFER_FOR_PLAYBACK_MS = 2_000
+        /** 卡顿后恢复所需缓冲 */
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -1149,6 +1159,18 @@ class PlaybackService : Service() {
             MiPlayRenderersFactory(this, sink, localChannels)
         )
             .setAudioAttributes(attributes, true)
+            // 延迟优先：宁可多缓冲几秒也不要卡顿/断流。
+            // 15s 起缓冲、最多缓存 60s；起播等 2s、重缓冲后再等 3s 就继续出音
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        BUFFER_MIN_MS,
+                        BUFFER_MAX_MS,
+                        BUFFER_FOR_PLAYBACK_MS,
+                        BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                    )
+                    .build()
+            )
             .build()
         // 后台/锁屏播放期间持有网络唤醒锁，避免 CPU 休眠导致缓冲停滞
         player.setWakeMode(C.WAKE_MODE_NETWORK)

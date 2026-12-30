@@ -36,15 +36,17 @@ import kotlin.math.min
  *        并为开播侧提供“已录秒数/实测码率”判断预缓冲是否足够。
  * 0.4.6：码率实测窗口从 3 秒改为 15 秒并按 BitrateSmoother 限幅逼近，
  *        避免服务器突发把发送节流抬高导致延迟流“快放”；暴露预缓冲目标秒数供开播判定。
- * 版本：0.4.6
+ * 0.4.9：延迟流耗尽后的等待从 20 秒缩短到 3 秒，尽快结束延迟流让播放器切实时流，
+ *        减少“无声等待”；配合延迟优先的播放缓冲，短时抖动不丢音。
+ * 版本：0.4.9
  */
 class TimeshiftRelay(private val context: Context) {
 
     companion object {
         private const val TAG = "TimeshiftRelay"
         private const val DEFAULT_BYTES_PER_SECOND = 16_000 // 约 128kbps
-        /** 延迟流耗尽后等待上游新数据的最长时间，超过则结束连接 */
-        private const val STARVE_TIMEOUT_MS = 20_000L
+        /** 延迟流耗尽后等待上游新数据的最长时间：超时即结束延迟流，让播放器尽快切实时流 */
+        private const val STARVE_TIMEOUT_MS = 3_000L
         /** 发送统计日志间隔 */
         private const val STATS_INTERVAL_MS = 30_000L
         /** 录制统计日志间隔 */

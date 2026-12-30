@@ -13,14 +13,20 @@ import java.util.concurrent.atomic.AtomicLong
  * 0.4.8：写入改为“先入有界队列、后台线程搬运”。会话缓冲只有 4 帧（约 100ms）
  * 且会阻塞等待，如果直接在 ExoPlayer 音频线程里写，音箱侧一慢就会把播放卡死；
  * 现在队列满时丢最旧数据，并统计丢帧与阻塞时长，供日志定位。
- * 版本：0.4.8
+ * 0.4.9：改为“延迟优先”——队列扩到 60 秒，只有真的塞满才丢最旧，
+ * 短时网络/音箱抖动只增加延迟，不丢音、不中断；日志输出排队延迟。
+ * 版本：0.4.9
  */
 class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink {
 
     companion object {
         private const val TAG = "MiPlayPcmSink"
-        /** 队列容量：48kHz/16bit/立体声约 1.5 秒，用于吸收短时网络抖动 */
-        private const val QUEUE_CAPACITY_BYTES = 48_000 * 2 * 2 * 3 / 2
+        /** 48kHz/16bit/立体声每秒字节数 */
+        private const val BYTES_PER_SECOND = 48_000 * 2 * 2
+        /** 队列容量：约 60 秒，按“宁可延迟也不卡断”策略留足余量 */
+        private const val QUEUE_CAPACITY_BYTES = BYTES_PER_SECOND * 60
+        /** 排队延迟超过该值时在统计日志里标注 */
+        private const val LARGE_DELAY_MS = 20_000L
         /** 搬运线程空转等待 */
         private const val IDLE_SLEEP_MS = 5L
         /** 统计日志间隔 */
@@ -66,9 +72,10 @@ class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBuf
     /** 单行统计，供播放侧日志引用 */
     fun statsLine(): String {
         val stats = queue.stats()
-        return "队列=${stats.queuedBytes}B(峰值 ${stats.maxQueuedBytes}B) 已推=${sentBytes.get()}B " +
-            "丢帧=${stats.droppedBlocks}块/${stats.droppedBytes}B 阻塞=${blockedCount.get()}次/" +
-            "累计${blockedMs.get()}ms/最长${maxBlockedMs.get()}ms"
+        val delayMs = stats.queuedBytes * 1000L / BYTES_PER_SECOND
+        return "排队=${stats.queuedBytes}B(≈${delayMs / 1000}s，峰值 ${stats.maxQueuedBytes}B) " +
+            "已推=${sentBytes.get()}B 丢帧=${stats.droppedBlocks}块/${stats.droppedBytes}B " +
+            "阻塞=${blockedCount.get()}次/累计${blockedMs.get()}ms/最长${maxBlockedMs.get()}ms"
     }
 
     fun release() {
@@ -107,7 +114,16 @@ class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBuf
             val now = System.currentTimeMillis()
             if (now - lastStatsAt >= STATS_INTERVAL_MS) {
                 lastStatsAt = now
-                AppLog.i(TAG, "[输出] 妙播 PCM 统计：${statsLine()}")
+                val delayMs = queue.stats().queuedBytes * 1000L / BYTES_PER_SECOND
+                if (delayMs >= LARGE_DELAY_MS) {
+                    // 延迟优先：只要没塞满 60 秒就不丢音，这里只提示音箱侧持续偏慢
+                    AppLog.w(
+                        TAG,
+                        "[输出] 妙播排队延迟 ${delayMs / 1000}s（音箱/网络偏慢，按延迟优先策略不丢音）${statsLine()}"
+                    )
+                } else {
+                    AppLog.i(TAG, "[输出] 妙播 PCM 统计：${statsLine()}")
+                }
             }
         }
     }
