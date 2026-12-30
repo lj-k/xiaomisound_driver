@@ -1,22 +1,56 @@
 package com.radio.xiaomiapp.casting
 
+import com.radio.xiaomiapp.core.log.AppLog
 import com.suitius.dlnacast.audio.MiPlayPcmBus
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 从 ExoPlayer 的 TeeAudioProcessor 接收 48kHz/16bit PCM，
- * 转换为立体声后写入 MiPlay 会话缓冲。
- * 版本：0.1.7
+ * 转换为立体声后交给独立线程推给 MiPlay 会话缓冲。
+ *
+ * 0.4.8：写入改为“先入有界队列、后台线程搬运”。会话缓冲只有 4 帧（约 100ms）
+ * 且会阻塞等待，如果直接在 ExoPlayer 音频线程里写，音箱侧一慢就会把播放卡死；
+ * 现在队列满时丢最旧数据，并统计丢帧与阻塞时长，供日志定位。
+ * 版本：0.4.8
  */
 class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink {
 
+    companion object {
+        private const val TAG = "MiPlayPcmSink"
+        /** 队列容量：48kHz/16bit/立体声约 1.5 秒，用于吸收短时网络抖动 */
+        private const val QUEUE_CAPACITY_BYTES = 48_000 * 2 * 2 * 3 / 2
+        /** 搬运线程空转等待 */
+        private const val IDLE_SLEEP_MS = 5L
+        /** 统计日志间隔 */
+        private const val STATS_INTERVAL_MS = 30_000L
+    }
+
+    private val queue = PcmRealtimeQueue(QUEUE_CAPACITY_BYTES)
+    private val running = AtomicBoolean(true)
+    private val sentBytes = AtomicLong(0)
+    private val blockedCount = AtomicLong(0)
+    private val blockedMs = AtomicLong(0)
+    private val maxBlockedMs = AtomicLong(0)
+
+    @Volatile
+    private var lastBlockedLogAtMs: Long = 0L
+
     @Volatile
     private var channelCount: Int = 2
+
+    private val worker = Thread({ drainLoop() }, "MiPlayPcmSink").apply {
+        isDaemon = true
+        priority = Thread.NORM_PRIORITY + 1
+        start()
+    }
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
         this.channelCount = channelCount
     }
 
+    /** ExoPlayer 音频线程：只做入队，绝不阻塞 */
     override fun handleBuffer(buffer: ByteBuffer) {
         if (!buffer.hasRemaining()) return
         val copy = ByteArray(buffer.remaining())
@@ -26,7 +60,56 @@ class MiPlayPcmSink : androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBuf
             channelCount > 2 -> firstTwoChannels(copy)
             else -> copy
         }
-        MiPlayPcmBus.offerPcm(stereo)
+        queue.offer(stereo)
+    }
+
+    /** 单行统计，供播放侧日志引用 */
+    fun statsLine(): String {
+        val stats = queue.stats()
+        return "队列=${stats.queuedBytes}B(峰值 ${stats.maxQueuedBytes}B) 已推=${sentBytes.get()}B " +
+            "丢帧=${stats.droppedBlocks}块/${stats.droppedBytes}B 阻塞=${blockedCount.get()}次/" +
+            "累计${blockedMs.get()}ms/最长${maxBlockedMs.get()}ms"
+    }
+
+    fun release() {
+        if (!running.compareAndSet(true, false)) return
+        runCatching { worker.join(500) }
+        AppLog.i(TAG, "[输出] 妙播 PCM 停止：${statsLine()}")
+        queue.reset()
+    }
+
+    private fun drainLoop() {
+        var lastStatsAt = System.currentTimeMillis()
+        while (running.get()) {
+            val chunk = queue.poll()
+            if (chunk == null) {
+                Thread.sleep(IDLE_SLEEP_MS)
+            } else {
+                val startMs = System.currentTimeMillis()
+                // 这里可能阻塞（会话缓冲 4 帧），但阻塞的是搬运线程，不是 ExoPlayer
+                runCatching { MiPlayPcmBus.offerPcm(chunk) }
+                val cost = System.currentTimeMillis() - startMs
+                sentBytes.addAndGet(chunk.size.toLong())
+                if (cost >= 100L) {
+                    blockedCount.incrementAndGet()
+                    blockedMs.addAndGet(cost)
+                    maxBlockedMs.accumulateAndGet(cost) { a, b -> maxOf(a, b) }
+                    val now = System.currentTimeMillis()
+                    if (now - lastBlockedLogAtMs >= 10_000L) {
+                        lastBlockedLogAtMs = now
+                        AppLog.w(
+                            TAG,
+                            "[输出] 妙播推流阻塞 ${cost}ms（音箱侧收流变慢）${statsLine()}"
+                        )
+                    }
+                }
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastStatsAt >= STATS_INTERVAL_MS) {
+                lastStatsAt = now
+                AppLog.i(TAG, "[输出] 妙播 PCM 统计：${statsLine()}")
+            }
+        }
     }
 
     private fun monoToStereo(mono: ByteArray): ByteArray {

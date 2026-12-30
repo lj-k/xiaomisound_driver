@@ -66,7 +66,10 @@ import kotlinx.coroutines.withContext
  * 0.4.5：预缓冲期间增加 Wi-Fi 高性能锁；开播前校验已录时长，不足 60 秒改走实时流，
  *        避免被系统冻结后只剩几十秒缓冲、开播即“缓冲中”。
  * 0.4.6：开播判定改为“预缓冲目标 50%（不低于 60 秒）”，避免带着一两百秒缓冲开播后很快耗尽。
- * 版本：0.4.6
+ * 0.4.7：补强全链路日志（调度/预缓冲/播放/输出/诊断）。
+ * 0.4.8：妙播 PCM 推流改为有界队列 + 后台搬运线程，音箱侧收流变慢时丢帧而不阻塞 ExoPlayer；
+ *        远端输出播放期间持有 CPU/Wi-Fi 锁；新增“进度落后/恢复”日志，识别位置不前进的隐性卡死。
+ * 版本：0.4.8
  */
 class PlaybackService : Service() {
 
@@ -86,6 +89,10 @@ class PlaybackService : Service() {
         private const val FADE_DLNA_PUSH_INTERVAL_MS = 2_000L
         /** 使用延迟流的秒数下限；实际阈值取“预缓冲目标 50%”与该值的较大者 */
         private const val MIN_TIMESHIFT_SECONDS = 60L
+        /** 播放进度采样窗口 */
+        private const val PROGRESS_WINDOW_MS = 15_000L
+        /** 进度低于该比例视为隐性卡死（位置前进不足墙钟 80%） */
+        private const val PROGRESS_MIN_PERCENT = 80L
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -208,6 +215,15 @@ class PlaybackService : Service() {
     private var timeshiftWakeLock: PowerManager.WakeLock? = null
     /** 预缓冲/延迟流期间的 Wi-Fi 高性能锁，避免锁屏后 Wi-Fi 进入省电导致拉流几乎停滞 */
     private var timeshiftWifiLock: WifiManager.WifiLock? = null
+    /** 妙播 PCM 推流 sink，停止播放时必须释放搬运线程 */
+    private var pcmSink: MiPlayPcmSink? = null
+    /** 远端输出（妙播/DLNA）播放期间的 CPU 与 Wi-Fi 锁 */
+    private var remoteWakeLock: PowerManager.WakeLock? = null
+    private var remoteWifiLock: WifiManager.WifiLock? = null
+    /** 播放进度采样：用于识别“位置不前进但状态还是 PLAYING”的隐性卡死 */
+    private var lastProgressPosition: Long = -1L
+    private var lastProgressAtMs: Long = 0L
+    private var stalledSinceMs: Long = 0L
     private var miPlayEngine: MiPlayEngine? = null
     private var localOutputActive = false
     private var activeOutputs: List<OutputTarget> = emptyList()
@@ -518,6 +534,42 @@ class PlaybackService : Service() {
         timeshiftWifiLock = null
     }
 
+    /** 远端输出播放期间的 CPU + Wi-Fi 锁：锁屏后 Wi-Fi 省电会让妙播/DLNA 断流 */
+    private fun acquireRemoteOutputLocks() {
+        if (remoteWakeLock?.isHeld != true) {
+            runCatching {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                remoteWakeLock = power.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "XiaomiRadio:remote-output"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(2 * 60 * 60 * 1000L)
+                }
+            }.onFailure { AppLog.w(TAG, "远端输出唤醒锁申请失败: ${it.message}") }
+        }
+        if (remoteWifiLock?.isHeld != true) {
+            runCatching {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                remoteWifiLock = wifi.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                    "XiaomiRadio:remote-output-wifi"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                AppLog.i(TAG, "[输出] 远端播放 Wi-Fi 高性能锁已获取")
+            }.onFailure { AppLog.w(TAG, "远端输出 Wi-Fi 锁申请失败: ${it.message}") }
+        }
+    }
+
+    private fun releaseRemoteOutputLocks() {
+        runCatching { remoteWakeLock?.takeIf { it.isHeld }?.release() }
+        remoteWakeLock = null
+        runCatching { remoteWifiLock?.takeIf { it.isHeld }?.release() }
+        remoteWifiLock = null
+    }
+
     // ============ 卡顿看门狗 ============
 
     /** 用户主动点播时清空卡顿恢复记录，避免沿用上一轮的次数限制 */
@@ -536,6 +588,7 @@ class PlaybackService : Service() {
                 ticks++
                 try {
                     checkStall()
+                    trackPlaybackProgress()
                     // 每 12 次（约 60 秒）输出一条播放详情，便于离线定位卡顿原因
                     if (ticks % 12 == 0) logPlaybackDetail()
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -545,6 +598,49 @@ class PlaybackService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * 播放进度采样：识别“状态还是 PLAYING、位置却几乎不前进”的隐性卡死。
+     * 常见原因是妙播/DLNA 侧收流变慢把音频线程顶住，此时不会报错也不会进 BUFFERING。
+     */
+    private fun trackPlaybackProgress() {
+        val player = localPlayer
+        val state = PlayerStateHolder.state.value
+        if (player == null || state.status != PlayerStateHolder.Status.PLAYING) {
+            lastProgressPosition = -1L
+            stalledSinceMs = 0L
+            return
+        }
+        val position = runCatching { player.currentPosition }.getOrDefault(-1L)
+        val now = SystemClock.elapsedRealtime()
+        if (lastProgressPosition < 0L) {
+            lastProgressPosition = position
+            lastProgressAtMs = now
+            return
+        }
+        val wallMs = now - lastProgressAtMs
+        if (wallMs < PROGRESS_WINDOW_MS) return
+        val advanced = position - lastProgressPosition
+        val percent = if (wallMs > 0) advanced * 100 / wallMs else 100
+        if (percent < PROGRESS_MIN_PERCENT) {
+            if (stalledSinceMs == 0L) stalledSinceMs = now
+            AppLog.w(
+                TAG,
+                "[播放] 进度落后：${wallMs}ms 内位置仅前进 ${advanced}ms（${percent}%），" +
+                    "状态=${state.status} 缓冲=${runCatching { player.bufferedPercentage }.getOrDefault(-1)}% " +
+                    "妙播Sink=${pcmSink?.statsLine() ?: "无"}"
+            )
+        } else if (stalledSinceMs != 0L) {
+            AppLog.i(
+                TAG,
+                "[播放] 进度恢复：停滞 ${now - stalledSinceMs}ms 后恢复（本窗口 ${percent}%），" +
+                    "妙播Sink=${pcmSink?.statsLine() ?: "无"}"
+            )
+            stalledSinceMs = 0L
+        }
+        lastProgressPosition = position
+        lastProgressAtMs = now
     }
 
     /** 定期详情日志：状态、位置、输出数量与预缓冲进度 */
@@ -818,6 +914,7 @@ class PlaybackService : Service() {
                 var appDecodeStarted = false
                 if (localTarget != null || miPlayOutputs.isNotEmpty()) {
                     val sink = if (miPlayOutputs.isNotEmpty()) MiPlayPcmSink() else null
+                    pcmSink = sink
                     val player = createAppPlayer(
                         station = station,
                         url = resolvedUrl,
@@ -1005,6 +1102,9 @@ class PlaybackService : Service() {
                         )
                     }
                     updateNotification(station.name, names.ifBlank { "手机本地" })
+                    // 远端输出（妙播/DLNA）在锁屏后最容易因 Wi-Fi 省电而断流，
+                    // 播放期间同样持有 CPU/Wi-Fi 锁，避免“解锁才恢复”
+                    if (started.any { it.deviceId > 0 }) acquireRemoteOutputLocks()
                     AppLog.i(
                         TAG,
                         "矩阵播放已建立：$names" +
@@ -1421,6 +1521,9 @@ class PlaybackService : Service() {
         audioFocus?.abandon()
         miPlayEngine?.stop()
         miPlayEngine = null
+        pcmSink?.release()
+        pcmSink = null
+        releaseRemoteOutputLocks()
         releaseLocalPlayer()
         releaseDlna()
         relay.stop()
