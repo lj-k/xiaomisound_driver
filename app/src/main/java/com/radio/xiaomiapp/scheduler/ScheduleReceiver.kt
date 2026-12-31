@@ -23,7 +23,8 @@ import kotlinx.coroutines.launch
  * 0.3.4：到点触发改为按任务输出重新拉起（PAUSED 不再直接 resume），修复定时任务输出被“输出”页选择覆盖。
  * 0.3.7：触发播放日志补充任务音量与预缓冲分钟数，便于排查定时播放延迟。
  * 0.4.0：触发播放时传递音量渐进秒数（仅新建播放会话，复用分支直接 setVolume）。
- * 版本：0.4.0
+ * 0.4.11：触发播放时把任务备用输出传给播放服务（主输出全部连不上时改用备用）。
+ * 版本：0.4.11
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -148,12 +149,14 @@ class ScheduleReceiver : BroadcastReceiver() {
             AppLog.i("ScheduleReceiver", "任务 $taskId 复用当前播放并恢复音量 ${station.name} 输出=${OutputTarget.encode(taskTargets)}")
         } else {
             val taskSpec = OutputTarget.encode(taskTargets)
+            val taskBackup = task.backupOutputTargets()
             val taskFade = task.fadeInSeconds.coerceIn(0, 300)
             AppLog.i(
                 "ScheduleReceiver",
                 "[调度] 到点触发 任务 $taskId 计划开始=${task.startTime} " +
                     "实际=${TimeUtils.formatDateTime(System.currentTimeMillis())} " +
-                    "电台=${station.name} 任务输出=$taskSpec" +
+                    "电台=${station.name} 任务输出=$taskSpec " +
+                    "备用输出=${OutputTarget.encode(taskBackup)}" +
                     " 音量=${task.volume} 预缓冲=${task.preloadMinutes}分钟 渐进=${taskFade}秒" +
                     " 重复=${task.repeatMode} 当前状态=${state.status}" +
                     " 环境=${DeviceDiagnostics.snapshot(context)}"
@@ -165,11 +168,20 @@ class ScheduleReceiver : BroadcastReceiver() {
                 task.volume,
                 useTimeshift = true,
                 fadeInSeconds = taskFade,
-                origin = OutputSelectionStore.Origin.SCHEDULE
+                origin = OutputSelectionStore.Origin.SCHEDULE,
+                backupOutputs = taskBackup
             )
             app.scheduleScheduler.clearPreload(taskId)
             if (started) {
-                app.scheduleRepository.setLastResult(taskId, "已触发：${station.name}")
+                // 是否真的切到备用由播放服务在后台决定，这里只标注“已配置备用”，便于事后追查
+                app.scheduleRepository.setLastResult(
+                    taskId,
+                    if (taskBackup.isEmpty()) {
+                        "已触发：${station.name}"
+                    } else {
+                        "已触发：${station.name}（已配置备用输出，主输出连不上时自动改用）"
+                    }
+                )
                 AppLog.i("ScheduleReceiver", "任务 $taskId 播放服务已拉起 ${station.name} 输出=$taskSpec")
             } else {
                 app.scheduleRepository.setLastResult(taskId, "失败：无法启动播放服务")

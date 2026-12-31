@@ -76,6 +76,12 @@ class OutputTargetTest {
     }
 
     @Test
+    fun decode_ignoresMalformedBackupSpec() {
+        // 备用输出列表里混入坏数据时不炸，只保留合法项
+        assertEquals(listOf(OutputTarget(9L)), OutputTarget.decode("abc;9:stereo;,;"))
+    }
+
+    @Test
     fun scheduleTask_fallsBackToSpeakerId() {
         val task = ScheduleTask(
             name = "task",

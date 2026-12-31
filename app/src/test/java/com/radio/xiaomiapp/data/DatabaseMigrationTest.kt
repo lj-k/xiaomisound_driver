@@ -237,6 +237,58 @@ class DatabaseMigrationTest {
     }
 
     @Test
+    fun migration_5_to_6_addsBackupOutputsSpec() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { st ->
+                st.execute(
+                    """
+                    CREATE TABLE schedule_tasks (
+                      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                      name TEXT NOT NULL,
+                      sourceId INTEGER NOT NULL,
+                      speakerId INTEGER,
+                      startTime TEXT NOT NULL,
+                      stopTime TEXT NOT NULL,
+                      repeatMode TEXT NOT NULL,
+                      customDays INTEGER NOT NULL,
+                      isEnabled INTEGER NOT NULL,
+                      createdAt INTEGER NOT NULL,
+                      updatedAt INTEGER NOT NULL,
+                      volume INTEGER NOT NULL DEFAULT 50,
+                      lastResult TEXT,
+                      lastRunAt INTEGER,
+                      preloadMinutes INTEGER NOT NULL DEFAULT 2,
+                      outputsSpec TEXT,
+                      fadeInSeconds INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                st.execute(
+                    "INSERT INTO schedule_tasks (id,name,sourceId,startTime,stopTime,repeatMode,customDays,isEnabled," +
+                        "createdAt,updatedAt,volume,lastResult,lastRunAt,preloadMinutes,outputsSpec,fadeInSeconds) " +
+                        "VALUES (1,'task',2,'08:00','09:00','DAILY',0,1,1,1,66,'ok',1700000000000,5,'9:left',30)"
+                )
+                DatabaseMigrations.SQL_5_6.forEach { sql -> st.execute(sql) }
+            }
+            conn.createStatement().use { st ->
+                st.executeQuery(
+                    "SELECT backupOutputsSpec, outputsSpec, fadeInSeconds, volume, preloadMinutes, lastResult " +
+                        "FROM schedule_tasks WHERE id=1"
+                ).use { rs ->
+                    rs.next()
+                    // 老任务的备用输出为 NULL（未配置），其余列逐列不变
+                    assertEquals(null, rs.getString("backupOutputsSpec"))
+                    assertEquals("9:left", rs.getString("outputsSpec"))
+                    assertEquals(30, rs.getInt("fadeInSeconds"))
+                    assertEquals(66, rs.getInt("volume"))
+                    assertEquals(5, rs.getInt("preloadMinutes"))
+                    assertEquals("ok", rs.getString("lastResult"))
+                }
+            }
+        }
+    }
+
+    @Test
     fun migration_urlCaseDiff_notMerged() {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
             createV1(conn)

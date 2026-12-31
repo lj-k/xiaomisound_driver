@@ -1,6 +1,32 @@
 # Changelog
 
-> 版本号：0.4.10
+> 版本号：0.4.11
+
+## 0.4.11 (2026-12-31)
+
+### 需求
+「在定时设置中增加一个备用播放输出。如果选择的播放输出无法链接，使用备用输出。」
+
+### 变更
+- 定时编辑页新增“备用输出”（可多选设备与声道），支持“不使用备用”；留空即不启用。
+- 主输出一台都没连上时自动改用备用输出，一次会话只切换一次，避免主→备→主来回切换。
+- 主输出部分成功时保持现状，不打断已在出声的设备；切换前有会话守卫，停止/切台后不再拉起。
+- 回退链：矩阵模式 主→备用→ERROR（仍不回退手机扬声器）；单设备模式 主→备用→手机扬声器。
+- 切换时复用已录好的预缓冲延迟流，不重连上游；同时修正单设备回退本机时丢弃预缓冲的问题。
+- 数据库 v5→v6 仅新增列 `backupOutputsSpec`，旧任务无损升级；任务卡片显示“｜备用 X”。
+- 新增 `ScheduleBackupPolicy`（纯逻辑）：切换判定、备用筛选（剔除已试/已删除设备）、保存前校验。
+
+### 构建
+- versionCode=411 / versionName=0.4.11
+
+### 验证
+- 全量 JVM 单测 209 项通过（0 失败 / 0 跳过）；新增 `ScheduleBackupPolicyTest` 14 项、`ScheduleTaskBackupTest` 3 项、`DatabaseMigrationTest.migration_5_to_6_addsBackupOutputsSpec`、`OutputTargetTest.decode_ignoresMalformedBackupSpec`。
+- `:app:assembleDebug` 与 `:app:assembleRelease` 通过；`app-release.apk` 3,909,789 字节，SHA-256 `fa8957a7f8003988a6cc07fe5a0c92aadc1e653f473af806dfe9467a6392f0fc`。
+- `aapt2 dump badging`：`versionCode='411' versionName='0.4.11'`；`apksigner verify` 证书 SHA-256 `cf6bf78550302c7e96d3f0113e02233021f24365a86cfd08bd8c3ae4a75aeb36`（与 0.4.10 同钥）。
+- 真机验证项：定时任务配置“手机扬声器”为主、“音箱”为备用（或反向），把主输出设备关机/断网，到点应听到备用输出出声，日志出现 `[播放] 主输出全部失败（…），切换到备用输出 …`；旧任务升级后应保留原输出与时间设置。
+
+### 发布
+- Release：https://github.com/lj-k/xiaomisound_driver/releases/tag/v0.4.11
 
 ## 0.4.10 (2026-12-30)
 

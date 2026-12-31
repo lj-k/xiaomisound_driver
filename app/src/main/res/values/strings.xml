@@ -167,6 +167,10 @@
     <string name="schedule_name">任务名称</string>
     <string name="schedule_station">音频源</string>
     <string name="schedule_device">输出设备</string>
+    <string name="schedule_backup_device">备用输出</string>
+    <string name="schedule_backup_none">备用输出：不使用</string>
+    <string name="schedule_backup_hint">主输出一个设备都连不上时自动改用备用输出；留空表示不使用</string>
+    <string name="schedule_backup_same">备用输出不能与主输出完全相同</string>
     <string name="schedule_start">开始时间</string>
     <string name="schedule_stop">停止时间</string>
     <string name="schedule_repeat">重复</string>

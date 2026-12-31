@@ -16,14 +16,17 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 /**
  * 定时任务卡片
  * 0.4.0：展示音量渐进秒数。
- * 版本：0.4.0
+ * 0.4.11：输出设备行追加“｜备用 X”（未配置备用时不显示）。
+ * 版本：0.4.11
  */
 data class ScheduleItem(
     val task: ScheduleTask,
     val stationName: String?,
     val deviceName: String,
     val nextTriggerAt: Long?,
-    val lastResult: String
+    val lastResult: String,
+    /** 备用输出名称，空表示未配置 */
+    val backupDeviceName: String = ""
 )
 
 class ScheduleCardAdapter(
@@ -63,7 +66,14 @@ class ScheduleCardAdapter(
                     if (item.stationName == null) R.color.error else R.color.mi_orange
                 )
             )
-            device.text = "${itemView.context.getString(R.string.schedule_device)}：${item.deviceName}"
+            device.text = buildString {
+                append(itemView.context.getString(R.string.schedule_device))
+                append("：").append(item.deviceName)
+                if (item.backupDeviceName.isNotBlank()) {
+                    append("｜").append(itemView.context.getString(R.string.schedule_backup_device))
+                    append(" ").append(item.backupDeviceName)
+                }
+            }
             time.text = "${task.startTime} - ${task.stopTime}"
             repeat.text = buildString {
                 append(itemView.context.getString(R.string.schedule_repeat))

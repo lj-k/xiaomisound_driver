@@ -2,7 +2,7 @@ package com.radio.xiaomiapp.data
 
 /**
  * 数据库迁移 SQL（供 Room 与 JVM 测试共用）
- * 版本：0.4.0
+ * 版本：0.4.11
  */
 object DatabaseMigrations {
 
@@ -71,5 +71,10 @@ object DatabaseMigrations {
     /** 4 → 5：定时任务音量渐进秒数（默认 0 表示关闭） */
     val SQL_4_5: List<String> = listOf(
         "ALTER TABLE schedule_tasks ADD COLUMN fadeInSeconds INTEGER NOT NULL DEFAULT 0"
+    )
+
+    /** 5 → 6：定时任务备用输出（NULL 表示不启用） */
+    val SQL_5_6: List<String> = listOf(
+        "ALTER TABLE schedule_tasks ADD COLUMN backupOutputsSpec TEXT"
     )
 }

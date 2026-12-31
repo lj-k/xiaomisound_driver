@@ -42,6 +42,7 @@ import com.radio.xiaomiapp.core.model.OutputTarget
 import com.radio.xiaomiapp.data.entity.RadioStation
 import com.radio.xiaomiapp.data.entity.SpeakerDevice
 import com.radio.xiaomiapp.discovery.DlnaClient
+import com.radio.xiaomiapp.scheduler.ScheduleBackupPolicy
 import com.radio.xiaomiapp.sources.PlaylistParser
 import com.radio.xiaomiapp.ui.MainActivity
 import com.radio.xiaomiapp.widget.RadioWidgetProvider
@@ -75,7 +76,9 @@ import kotlinx.coroutines.withContext
  *        短时抖动只增加延迟、不丢音；延迟流耗尽 3 秒即切实时流，减少无声等待。
  * 0.4.10：缓冲队列长度改由用户设置的“预缓冲时长 N 分钟”推导（ExoPlayer 上限 N 分钟、
  *        妙播队列 N 分钟），不再硬编码；手动播放不额外等待，仍然立刻出声。
- * 版本：0.4.10
+ * 0.4.11：定时任务支持备用输出——主输出一台都没连上时切换一次备用输出，
+ *        切换时复用已录好的延迟流（不重连上游）；单设备回退本机也保留预缓冲。
+ * 版本：0.4.11
  */
 class PlaybackService : Service() {
 
@@ -99,6 +102,8 @@ class PlaybackService : Service() {
         private const val PROGRESS_WINDOW_MS = 15_000L
         /** 进度低于该比例视为隐性卡死（位置前进不足墙钟 80%） */
         private const val PROGRESS_MIN_PERCENT = 80L
+        /** 切换到备用输出前的引擎释放等待（与既有单设备回退保持一致） */
+        private const val BACKUP_SWITCH_DELAY_MS = 120L
 
         const val ACTION_PLAY = "com.radio.xiaomiapp.action.PLAY"
         const val ACTION_PAUSE = "com.radio.xiaomiapp.action.PAUSE"
@@ -111,6 +116,7 @@ class PlaybackService : Service() {
         const val EXTRA_STATION_ID = "station_id"
         const val EXTRA_DEVICE_ID = "device_id"
         const val EXTRA_OUTPUTS = "outputs_spec"
+        const val EXTRA_BACKUP_OUTPUTS = "backup_outputs_spec"
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
         const val EXTRA_USE_TIMESHIFT = "use_timeshift"
@@ -125,7 +131,9 @@ class PlaybackService : Service() {
             volume: Int? = null,
             useTimeshift: Boolean = false,
             fadeInSeconds: Int = 0,
-            origin: OutputSelectionStore.Origin = OutputSelectionStore.Origin.MANUAL
+            origin: OutputSelectionStore.Origin = OutputSelectionStore.Origin.MANUAL,
+            /** 0.4.11 定时任务备用输出：主输出一台都没连上时使用，空表示不启用 */
+            backupOutputs: List<OutputTarget> = emptyList()
         ): Boolean {
             val normalized = outputs.distinctBy { it.key() }.take(OutputTarget.MAX_OUTPUTS)
                 .ifEmpty { OutputTarget.single(null) }
@@ -138,6 +146,9 @@ class PlaybackService : Service() {
                 putExtra(EXTRA_OUTPUT_ORIGIN, origin.name)
                 if (volume != null) putExtra(EXTRA_VOLUME, volume)
                 if (fadeInSeconds > 0) putExtra(EXTRA_FADE_IN_SECONDS, fadeInSeconds)
+                if (backupOutputs.isNotEmpty()) {
+                    putExtra(EXTRA_BACKUP_OUTPUTS, OutputTarget.encode(backupOutputs))
+                }
             }
             return start(context, intent)
         }
@@ -280,12 +291,15 @@ class PlaybackService : Service() {
                 val origin = intent.getStringExtra(EXTRA_OUTPUT_ORIGIN)
                     ?.let { runCatching { OutputSelectionStore.Origin.valueOf(it) }.getOrNull() }
                     ?: OutputSelectionStore.Origin.MANUAL
+                val backupOutputs = OutputTarget.decode(intent.getStringExtra(EXTRA_BACKUP_OUTPUTS))
                 if (volume in 0..100) {
                     PlayerStateHolder.update { it.copy(volume = volume) }
                 }
                 // 用户主动点播视为新的会话，重置卡顿自动恢复的滚动计数
                 resetStallGuard()
-                if (stationId > 0) startPlayback(stationId, outputs, useTimeshift, fadeInSeconds, origin)
+                if (stationId > 0) {
+                    startPlayback(stationId, outputs, useTimeshift, fadeInSeconds, origin, backupOutputs)
+                }
             }
             ACTION_PREPARE_TIMESHIFT -> {
                 ensureForeground("预缓冲中…", "正在连接并录制音频流")
@@ -727,7 +741,11 @@ class PlaybackService : Service() {
         requestedOutputs: List<OutputTarget>,
         useTimeshift: Boolean = false,
         fadeInSeconds: Int = 0,
-        origin: OutputSelectionStore.Origin = activeOrigin
+        origin: OutputSelectionStore.Origin = activeOrigin,
+        /** 0.4.11 定时任务备用输出；非定时触发时为空列表 */
+        backupOutputs: List<OutputTarget> = emptyList(),
+        /** 已切换过一次备用：为 true 时不再切换，杜绝主→备→主死循环 */
+        fallbackAttempted: Boolean = false
     ) {
         // 新会话先取消旧的渐进任务，避免上一轮渐进继续改音量
         fadeJob?.cancel()
@@ -1038,14 +1056,68 @@ class PlaybackService : Service() {
                     }
                 }
 
+                // 0.4.11：主输出一台都没连上才切备用；部分成功保持现状，不打断已建立的输出。
+                // 这里只记日志/准备切换，不写 ERROR，用户看到的仍是“正在连接…”。
+                if (ScheduleBackupPolicy.shouldSwitch(started.size, fallbackAttempted)) {
+                    val usableBackup = ScheduleBackupPolicy.selectBackup(
+                        backup = backupOutputs,
+                        attempted = targets,
+                        knownDeviceIds = deviceMap.keys
+                    )
+                    val detail = errors.joinToString("；").ifBlank { "连接失败" }
+                    if (usableBackup.isNotEmpty()) {
+                        AppLog.w(
+                            TAG,
+                            "[播放] 主输出全部失败（$detail），切换到备用输出 " +
+                                "${OutputTarget.encode(usableBackup)}（本次会话只切换一次）"
+                        )
+                        val switchSession = currentSession
+                        stopEngines()
+                        scope.launch {
+                            delay(BACKUP_SWITCH_DELAY_MS)
+                            if (switchSession != sessionId) {
+                                // 停止闹钟/用户切台已经接管，不能再被备用输出拉起
+                                AppLog.i(TAG, "[播放] 切换备用输出前会话已变更（停止/切台），放弃切换")
+                                return@launch
+                            }
+                            startPlayback(
+                                stationId = stationId,
+                                requestedOutputs = usableBackup,
+                                // 复用已录好的延迟流，不重连上游（数据不足时 startPlayback 自己退回实时流）
+                                useTimeshift = useTimeshift,
+                                fadeInSeconds = fadeInSeconds,
+                                origin = origin,
+                                backupOutputs = emptyList(),
+                                fallbackAttempted = true
+                            )
+                        }
+                        return@launch
+                    }
+                    if (backupOutputs.isNotEmpty()) {
+                        AppLog.w(
+                            TAG,
+                            "[播放] 备用输出不可用（与主输出重复或设备已删除），跳过切换；主输出失败原因=$detail"
+                        )
+                    }
+                }
+
                 if (started.isEmpty() && singleMode && localTarget == null) {
                     // 单设备模式优先保证“能出声”：远端设备失败直接回退本机扬声器
                     val detail = errors.joinToString("；").ifBlank { "连接失败" }
                     AppLog.w(TAG, "单设备模式：输出连接失败（$detail），自动回退手机扬声器")
+                    val switchSession = currentSession
                     stopEngines()
                     scope.launch {
-                        delay(120)
-                        startPlayback(stationId, OutputTarget.single(null), useTimeshift = false)
+                        delay(BACKUP_SWITCH_DELAY_MS)
+                        if (switchSession != sessionId) return@launch
+                        startPlayback(
+                            stationId = stationId,
+                            requestedOutputs = OutputTarget.single(null),
+                            // 保留已录好的预缓冲：数据不足时 startPlayback 会自己回退实时流
+                            useTimeshift = useTimeshift,
+                            backupOutputs = emptyList(),
+                            fallbackAttempted = true
+                        )
                     }
                     return@launch
                 }
@@ -1095,7 +1167,11 @@ class PlaybackService : Service() {
                             else PlayerStateHolder.Mode.MULTI,
                             outputs = attempted,
                             status = PlayerStateHolder.Status.ERROR,
-                            error = "输出设备不可用：$detail"
+                            error = if (fallbackAttempted) {
+                                "输出设备不可用（主输出与备用输出均失败）：$detail"
+                            } else {
+                                "输出设备不可用：$detail"
+                            }
                         )
                     }
                     updateNotification(station.name, "输出设备不可用")

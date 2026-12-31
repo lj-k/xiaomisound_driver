@@ -23,6 +23,7 @@ import com.radio.xiaomiapp.data.entity.ScheduleTask
 import com.radio.xiaomiapp.player.OutputSelectionStore
 import com.radio.xiaomiapp.databinding.SheetScheduleEditBinding
 import com.radio.xiaomiapp.player.PlayerStateHolder
+import com.radio.xiaomiapp.scheduler.ScheduleBackupPolicy
 import com.radio.xiaomiapp.ui.ScheduleViewModel
 import com.radio.xiaomiapp.ui.widgets.OutputPicker
 import kotlinx.coroutines.launch
@@ -31,7 +32,8 @@ import kotlinx.coroutines.launch
  * 定时任务新增/编辑
  * 0.3.0：支持多输出设备与每设备声道选择。
  * 0.4.0：支持设置音量渐进秒数。
- * 版本：0.4.0
+ * 0.4.11：支持设置备用输出（主输出全部连不上时自动改用）。
+ * 版本：0.4.11
  */
 class ScheduleEditorSheet : DialogFragment() {
 
@@ -44,6 +46,7 @@ class ScheduleEditorSheet : DialogFragment() {
         private const val KEY_STATION_ID = "d_station_id"
         private const val KEY_STATION_NAME = "d_station_name"
         private const val KEY_OUTPUTS = "d_outputs"
+        private const val KEY_BACKUP_OUTPUTS = "d_backup_outputs"
         private const val KEY_START = "d_start"
         private const val KEY_STOP = "d_stop"
         private const val KEY_REPEAT = "d_repeat"
@@ -74,6 +77,8 @@ class ScheduleEditorSheet : DialogFragment() {
     private var stationId = -1L
     private var stationName = ""
     private var outputs: List<OutputTarget> = emptyList()
+    /** 备用输出：空表示不使用 */
+    private var backupOutputs: List<OutputTarget> = emptyList()
     private var repeatMode = ScheduleTask.REPEAT_DAILY
     private var startTime = "08:00"
     private var stopTime = "08:30"
@@ -136,6 +141,7 @@ class ScheduleEditorSheet : DialogFragment() {
             prefillFromPlayer()
             updateStationLabel()
             updateDeviceLabel()
+            updateBackupLabel()
             initialized = true
         }
 
@@ -153,6 +159,7 @@ class ScheduleEditorSheet : DialogFragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.devices.collect {
                     updateDeviceLabel()
+                    updateBackupLabel()
                 }
             }
         }
@@ -211,6 +218,7 @@ class ScheduleEditorSheet : DialogFragment() {
         outState.putLong(KEY_STATION_ID, stationId)
         outState.putString(KEY_STATION_NAME, stationName)
         outState.putString(KEY_OUTPUTS, OutputTarget.encode(outputs))
+        outState.putString(KEY_BACKUP_OUTPUTS, OutputTarget.encode(backupOutputs))
         outState.putString(KEY_START, startTime)
         outState.putString(KEY_STOP, stopTime)
         outState.putString(KEY_REPEAT, repeatMode)
@@ -228,6 +236,7 @@ class ScheduleEditorSheet : DialogFragment() {
         stationId = saved.getLong(KEY_STATION_ID, -1)
         stationName = saved.getString(KEY_STATION_NAME).orEmpty()
         outputs = OutputTarget.decode(saved.getString(KEY_OUTPUTS))
+        backupOutputs = OutputTarget.decode(saved.getString(KEY_BACKUP_OUTPUTS))
         startTime = saved.getString(KEY_START) ?: "08:00"
         stopTime = saved.getString(KEY_STOP) ?: "08:30"
         repeatMode = saved.getString(KEY_REPEAT) ?: ScheduleTask.REPEAT_DAILY
@@ -246,6 +255,7 @@ class ScheduleEditorSheet : DialogFragment() {
         applyChips(customDays)
         updateStationLabel()
         updateDeviceLabel()
+        updateBackupLabel()
         return true
     }
 
@@ -281,6 +291,8 @@ class ScheduleEditorSheet : DialogFragment() {
         fadeInSeconds = 0
         binding.etFadeInSeconds.setText("0")
         binding.seekVolume.progress = state.volume
+        // 新建任务默认不启用备用输出
+        backupOutputs = emptyList()
     }
 
     private fun applyTask(task: ScheduleTask) {
@@ -300,10 +312,12 @@ class ScheduleEditorSheet : DialogFragment() {
         binding.etFadeInSeconds.setText(fadeInSeconds.toString())
         binding.switchEnabled.isChecked = task.isEnabled
         binding.seekVolume.progress = task.volume
+        backupOutputs = task.backupOutputTargets()
         selectRepeat(repeatMode)
         applyChips(customDays)
         updateStationLabel()
         updateDeviceLabel()
+        updateBackupLabel()
     }
 
     private fun setupRepeat() {
@@ -370,6 +384,7 @@ class ScheduleEditorSheet : DialogFragment() {
     private fun setupListeners() {
         binding.btnStation.setOnClickListener { pickStation() }
         binding.btnDevice.setOnClickListener { pickDevice() }
+        binding.btnBackupDevice.setOnClickListener { pickBackup() }
         binding.btnStartTime.setOnClickListener { pickTime(true) }
         binding.btnStopTime.setOnClickListener { pickTime(false) }
         binding.btnSave.setOnClickListener { save() }
@@ -389,6 +404,19 @@ class ScheduleEditorSheet : DialogFragment() {
         ) { selected ->
             outputs = selected
             updateDeviceLabel()
+        }
+    }
+
+    /** 备用输出：允许留空（选择器提供“不使用备用”） */
+    private fun pickBackup() {
+        OutputPicker.show(
+            requireContext(),
+            viewModel.devices.value,
+            backupOutputs,
+            allowEmpty = true
+        ) { selected ->
+            backupOutputs = selected
+            updateBackupLabel()
         }
     }
 
@@ -434,6 +462,18 @@ class ScheduleEditorSheet : DialogFragment() {
         binding.btnDevice.text = "${getString(R.string.schedule_device)}：${names.joinToString(" + ")}"
     }
 
+    private fun updateBackupLabel() {
+        val deviceMap = viewModel.devices.value.associateBy { it.id }
+        val names = backupOutputs.map { target ->
+            target.deviceId?.let { deviceMap[it]?.name ?: "设备#$it" } ?: target.localRoute.label
+        }
+        binding.btnBackupDevice.text = if (names.isEmpty()) {
+            getString(R.string.schedule_backup_none)
+        } else {
+            "${getString(R.string.schedule_backup_device)}：${names.joinToString(" + ")}"
+        }
+    }
+
     private fun save() {
         if (saving) return
         if (taskId > 0 && editingTask == null) {
@@ -456,6 +496,13 @@ class ScheduleEditorSheet : DialogFragment() {
             Toast.makeText(requireContext(), "请选择重复的星期", Toast.LENGTH_SHORT).show()
             return
         }
+        // 备用输出不能与主输出完全相同（留空视为合法，部分重叠允许保存，运行期剔除重叠项）
+        val normalizedOutputs = outputs.ifEmpty { OutputTarget.single(null) }
+        val normalizedBackup = backupOutputs.distinctBy { it.key() }.take(OutputTarget.MAX_OUTPUTS)
+        if (!ScheduleBackupPolicy.hasUsableBackup(normalizedBackup, normalizedOutputs)) {
+            Toast.makeText(requireContext(), R.string.schedule_backup_same, Toast.LENGTH_LONG).show()
+            return
+        }
         val name = binding.etName.text?.toString()?.trim().orEmpty()
             .ifBlank { "${stationName.ifBlank { "定时" }} 定时播放" }
         val enabled = binding.switchEnabled.isChecked
@@ -470,13 +517,13 @@ class ScheduleEditorSheet : DialogFragment() {
             return
         }
 
-        val normalizedOutputs = outputs.ifEmpty { OutputTarget.single(null) }
         val task = (editingTask ?: ScheduleTask(name = name, sourceId = stationId, startTime = startTime, stopTime = stopTime))
             .copy(
                 name = name,
                 sourceId = stationId,
                 speakerId = normalizedOutputs.firstOrNull { it.deviceId != null }?.deviceId,
                 outputsSpec = OutputTarget.encode(normalizedOutputs),
+                backupOutputsSpec = OutputTarget.encode(normalizedBackup).ifBlank { null },
                 startTime = startTime,
                 stopTime = stopTime,
                 repeatMode = repeatMode,

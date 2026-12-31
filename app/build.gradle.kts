@@ -20,8 +20,8 @@ android {
         applicationId = "com.radio.xiaomiapp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 410
-        versionName = "0.4.10"
+        versionCode = 411
+        versionName = "0.4.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }

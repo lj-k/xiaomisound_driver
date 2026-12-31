@@ -241,12 +241,16 @@ class ScheduleFragment : Fragment() {
                             val outputNames = task.outputTargets().map { target ->
                                 target.deviceId?.let { deviceMap[it]?.name } ?: target.localRoute.label
                             }
+                            val backupNames = task.backupOutputTargets().map { target ->
+                                target.deviceId?.let { deviceMap[it]?.name } ?: target.localRoute.label
+                            }
                             ScheduleItem(
                                 task = task,
                                 stationName = stationMap[task.sourceId]?.name,
                                 deviceName = outputNames.joinToString(" + "),
                                 nextTriggerAt = next,
-                                lastResult = buildLastResult(task)
+                                lastResult = buildLastResult(task),
+                                backupDeviceName = backupNames.joinToString(" + ")
                             )
                         }
                     }.collect { items ->

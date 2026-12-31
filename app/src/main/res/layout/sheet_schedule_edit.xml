@@ -54,6 +54,29 @@
             app:iconTint="@color/mi_orange"
             app:strokeColor="@color/divider" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_backup_device"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="8dp"
+            android:gravity="start|center_vertical"
+            android:text="@string/schedule_backup_none"
+            android:textAllCaps="false"
+            android:textSize="14sp"
+            app:cornerRadius="10dp"
+            app:icon="@drawable/ic_devices"
+            app:iconTint="@color/mi_orange"
+            app:strokeColor="@color/divider" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/schedule_backup_hint"
+            android:textColor="@color/text_hint"
+            android:textSize="11sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

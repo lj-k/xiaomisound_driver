@@ -18,7 +18,8 @@ import com.radio.xiaomiapp.data.entity.SpeakerDevice
 /**
  * 多输出设备选择：可勾选多个设备，并为本机/妙播设备选择声道。
  * DLNA 设备按原始立体声播放，声道下拉禁用。
- * 版本：0.3.1
+ * 0.4.11：新增 allowEmpty（备用输出场景），允许“不使用备用”清空选择。
+ * 版本：0.4.11
  */
 object OutputPicker {
 
@@ -37,6 +38,8 @@ object OutputPicker {
         context: Context,
         devices: List<SpeakerDevice>,
         initial: List<OutputTarget>,
+        /** true：备用输出场景，允许留空（“不使用备用”），标题与空选校验相应放宽 */
+        allowEmpty: Boolean = false,
         onConfirm: (List<OutputTarget>) -> Unit
     ) {
         val density = context.resources.displayMetrics.density
@@ -60,10 +63,12 @@ object OutputPicker {
             }
             val check = CheckBox(context).apply {
                 text = device?.name ?: (localRoute ?: LocalRoute.SPEAKER).label
-                isChecked = if (initial.isEmpty()) {
-                    device == null && localRoute == LocalRoute.SPEAKER
-                } else {
-                    initialMap.containsKey(key)
+                isChecked = when {
+                    initial.isNotEmpty() -> initialMap.containsKey(key)
+                    // 备用输出默认“不使用”，因此不预勾选任何设备
+                    allowEmpty -> false
+                    // 主输出默认选中手机扬声器
+                    else -> device == null && localRoute == LocalRoute.SPEAKER
                 }
                 isEnabled = supported
             }
@@ -116,13 +121,21 @@ object OutputPicker {
             })
         }
 
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("选择输出设备（可多选）")
+        val builder = MaterialAlertDialogBuilder(context)
+            .setTitle(if (allowEmpty) "选择备用输出（可多选）" else "选择输出设备（可多选）")
             .setView(scroll)
             .setPositiveButton("确定", null)
             .setNegativeButton("取消", null)
-            .create()
+        // 备用输出是唯一允许留空的场景：提供显式的“不使用备用”清空入口
+        if (allowEmpty) builder.setNeutralButton("不使用备用", null)
+        val dialog = builder.create()
         dialog.setOnShowListener {
+            if (allowEmpty) {
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    dialog.dismiss()
+                    onConfirm(emptyList())
+                }
+            }
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val selected = rows.filter { it.check.isChecked && it.supported }.map { row ->
                     val mode = if (row.device == null || row.device.supportsMiPlay) {
@@ -132,7 +145,7 @@ object OutputPicker {
                     }
                     OutputTarget(row.device?.id, mode, row.localRoute ?: LocalRoute.SPEAKER)
                 }.distinctBy { it.key() }
-                if (selected.isEmpty()) {
+                if (selected.isEmpty() && !allowEmpty) {
                     Toast.makeText(context, "请至少选择一个输出设备", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
